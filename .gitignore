@@ -1,0 +1,44 @@
+# Entornos
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Credenciales y configuración local (contienen datos fiscales en texto plano)
+config.json
+xubio_credenciales.json
+# Cliente OAuth de Google (tiene client_secret)
+client_secret*.json
+gmail-credenciales.json
+
+# Datos y salidas del backend
+backend/data/
+backend/logs/
+backend/salidas/
+
+# Salidas de las corridas
+*.xlsx
+# La plantilla del auxiliar en blanco es parte de la app (no tiene datos).
+!backend/app/auditor/plantillas/*.xlsx
+*.csv
+debug_log.txt
+
+# Tests y herramientas
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# App de escritorio (build_app.ps1 / PyInstaller)
+/build/
+/backend/app/_compilacion.py
+/dist/
+# Tesseract para meter en el instalador (build_app.ps1): binarios, no van al repo.
+/vendor/
+ControlFCT.spec
+instalador/*.exe
+.env
+
+# Nombres y credenciales de clientes
+herramientas/hechas_a_mano.txt
+leeme*.txt
+/clientes.json

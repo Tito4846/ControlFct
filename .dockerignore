@@ -1,0 +1,26 @@
+.git
+.gitignore
+.claude
+.venv
+venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.mypy_cache
+backend/data
+backend/logs
+backend/salidas
+frontend/node_modules
+frontend/dist
+frontend/.angular
+*.xlsx
+!backend/app/auditor/plantillas/*.xlsx
+*.csv
+debug_log.txt
+# App de escritorio: no van a la imagen de la página
+build
+dist
+instalador
+*.exe
+**/.env

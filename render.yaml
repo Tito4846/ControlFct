@@ -1,0 +1,41 @@
+# Blueprint de Render: el servicio y su base de datos. Pasos y planes en docs/PUBLICAR.md.
+services:
+  - type: web
+    name: control-de-facturas
+    runtime: docker
+    # Gratis: solo para probar (se duerme y tiene 512 MB, poco para los bots).
+    plan: free
+    # Una sola: los controles corren en la memoria del proceso.
+    numInstances: 1
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: control-de-facturas-db
+          property: connectionString
+      # Cifra lo que se guarda en la base. Guardá una copia: sin ella no se puede abrir.
+      - key: MODULONUEVO_MASTER_KEY
+        generateValue: true
+      # El primer administrador (contraseña de 10 caracteres o más).
+      - key: MODULONUEVO_ADMIN_USUARIO
+        sync: false
+      - key: MODULONUEVO_ADMIN_CLAVE
+        sync: false
+      # La clave de Gemini del estudio. Vacía: las fotos se leen con Tesseract.
+      - key: GEMINI_API_KEY
+        sync: false
+      # Secreto compartido con ContadorWeb (32 caracteres o más). Vacío: esa entrada está cerrada.
+      - key: CONTROL_FCT_MODULO_SECRETO
+        sync: false
+      # La dirección de ContadorWeb, si lo va a mostrar adentro. Vacía: nadie lo puede incrustar.
+      - key: MODULONUEVO_PAGINA_CONTENEDORA
+        sync: false
+
+databases:
+  - name: control-de-facturas-db
+    # Gratis: vence a los 30 días. Pasarla a un plan pago antes de cargar datos de verdad.
+    plan: free
+    # Solo se llega desde los servicios de Render de la misma cuenta.
+    ipAllowList: []

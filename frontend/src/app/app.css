@@ -1,0 +1,6 @@
+/* Encabezado arriba y el contenido ocupa el resto: el alto no depende de cuánto mide el encabezado. */
+:host {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh / var(--zoom));
+}

@@ -1,0 +1,485 @@
+@let e = ej();
+
+<app-encabezado titulo="Ejecuciones" bajada="Cada control que corrés queda acá: su avance, qué encontró y los Excel de cada cliente.">
+  @if (perspectiva.canEdit()) { <a routerLink="/control" class="mf-btn">Nuevo control</a> }
+</app-encabezado>
+
+<div class="ej-grilla" [class.ej-grilla-sola]="!store.historial().length && !e">
+@if (store.historial().length || e) {
+  <app-historial-lista [actual]="e?.id ?? id()" (buscar)="historial.abrir()" />
+}
+<div class="ej-detalle">
+@if (store.error(); as err) { <app-alerta nivel="error" titulo="No se pudo consultar la ejecución." [mensajes]="[err]" /> }
+
+@if (!e) {
+  @if (!store.error() && !store.historial().length) {
+    @if (!perspectiva.canEdit()) {
+      <div class="cf-vacio">
+        <strong>Todavía no hay controles para ver</strong>
+        <p>Cuando alguien corra un control, acá vas a ver su avance, qué encontró y los Excel para descargar.</p>
+      </div>
+    } @else {
+    <div class="cf-vacio">
+      <strong>Todavía no corriste ningún control</strong>
+      <p>Acá vas a ver el avance de cada control mientras corre y, al terminar, qué encontró y qué hay que hacer.</p>
+      <ol>
+        <li>Cargá tus clientes en <a routerLink="/clientes" class="mf-btn-link">Clientes</a> (CUIT y clave fiscal).</li>
+        <li>En <strong>Nuevo control</strong> elegí los clientes y el mes.</li>
+        <li>Apretá <strong>Ejecutar control</strong>: los bots hacen el resto.</li>
+      </ol>
+      <a routerLink="/control" class="mf-btn">Empezar un control →</a>
+    </div>
+    }
+  }
+} @else {
+  @let ins = insigniaEjecucion[e.estado];
+
+  <!-- 1. Encabezado: qué control es, cómo terminó y la acción que corresponde -->
+  <section class="mf-panel ej-cab" aria-labelledby="t-ejecucion" data-tour="estado">
+    <div class="ej-cab-fila">
+      <div class="ej-cab-info">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 id="t-ejecucion" class="mf-titulo-pantalla m-0 first-letter:uppercase">{{ titulo() }}</h2>
+          <span [class]="ins.clase" class="ej-pildora"><span class="mf-punto" [class.mf-latido]="ins.latido" aria-hidden="true"></span>{{ ins.texto }}</span>
+        </div>
+        <p class="mf-sub m-0 mt-1">{{ bajada() }}</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+      @if (!activa() && perspectiva.canEdit() && reintento()) {
+        @let r = reintento()!;
+        <button type="button" class="mf-btn mf-btn-suave" (click)="reintentar()" [title]="'Arma un control nuevo con: ' + r.clientes.join(', ')">
+          ↻ Reintentar {{ r.clientes.length === 1 ? 'el que falló' : 'los ' + r.clientes.length + ' que fallaron' }}
+        </button>
+      }
+      @if (!activa() && perspectiva.canEdit()) {
+        <button type="button" class="mf-btn mf-btn-peligro" (click)="historial.borrar(e)" title="Lo saca del historial. Los Excel quedan en las carpetas.">Borrar</button>
+      }
+      </div>
+    </div>
+
+    <!-- Frenado: qué falta y el botón para seguir -->
+    @if (e.estado === 'frenada') {
+      <div class="mf-aviso mf-aviso-alerta mt-4 flex flex-wrap items-center gap-4" role="status">
+        <div class="min-w-0 flex-1">
+          @if (porHacer().length; as n) {
+            <strong>Frenado: {{ e.clientes - n }} de {{ e.clientes }} {{ e.clientes === 1 ? 'cliente hecho' : 'clientes hechos' }}.</strong>
+            <p class="m-0 mt-1">{{ n === 1 ? 'Falta' : 'Faltan' }}: {{ porHacer().join(', ') }}.</p>
+          } @else {
+            <strong>Frenado antes de volver a probar lo que falló.</strong>
+          }
+        </div>
+        <button type="button" class="mf-btn" (click)="reanudar()" [disabled]="reanudando() || !perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">{{ reanudando() ? 'Reanudando…' : 'Reanudar control' }}</button>
+      </div>
+    }
+
+    <!-- Mientras corre: a quién se procesa, cuántos van y la barra, con Frenar y Cancelar al lado -->
+    @if (activa()) {
+      <div class="ej-vivo">
+        <div class="ej-vivo-fila">
+          <span class="ej-spinner" aria-hidden="true"></span>
+          <p class="ej-vivo-texto" aria-live="polite">
+            @if (clienteEnCurso(); as cc) {
+              <span>Procesando a <strong>{{ cc }}</strong></span>
+              <small>{{ pasoEnCurso() ?? 'Preparando el siguiente paso…' }}</small>
+            } @else {
+              <span>{{ e.pausa ? 'Pausa entre clientes' : e.frenar_pedido ? 'Frenando…' : 'Arrancando…' }}</span>
+            }
+          </p>
+          @if (errores(); as n) { <span class="mf-badge mf-badge-error">{{ n }} {{ n === 1 ? 'paso con error' : 'pasos con error' }}</span> }
+          <strong class="tabular-nums" [title]="procesados() + ' de ' + e.clientes + (e.clientes === 1 ? ' cliente terminado' : ' clientes terminados')">{{ procesados() }} / {{ e.clientes }}</strong>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="mf-btn mf-btn-suave mf-btn-chico inline-flex items-center gap-2" (click)="frenar()" [disabled]="e.frenar_pedido || e.cancelar_pedido || !perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo() ?? 'Para al terminar el paso en curso. Después lo podés reanudar.'">
+              @if (e.frenar_pedido && !e.cancelar_pedido) {
+                <span class="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+              }
+              {{ e.frenar_pedido ? 'Frenando…' : 'Frenar' }}
+            </button>
+            <button type="button" class="mf-btn mf-btn-peligro mf-btn-chico inline-flex items-center gap-2" (click)="detener()" [disabled]="e.cancelar_pedido || !perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">
+              @if (e.cancelar_pedido) {
+                <span class="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+              }
+              {{ e.cancelar_pedido ? 'Cancelando…' : 'Cancelar control' }}
+            </button>
+          </div>
+        </div>
+        <div class="mf-barra" role="progressbar" [attr.aria-valuenow]="progreso()" aria-valuemin="0" aria-valuemax="100" aria-label="Avance del control">
+          <div class="mf-barra-relleno" [style.width.%]="progreso()"></div>
+        </div>
+        <!-- Lo último que hizo el bot, en una línea discreta -->
+        <app-registro-control [lineas]="store.log()" />
+      </div>
+    }
+
+    <!-- 2. Pestañas: lo que hay que hacer primero; los clientes y sus Excel al lado -->
+    @if (hayTareas()) {
+      <div class="ej-pestanas" role="tablist" aria-label="Qué ver del control">
+        <button type="button" role="tab" id="tab-tareas" class="ej-pestana" aria-controls="t-tareas" [attr.aria-selected]="vista() === 'tareas'" [attr.tabindex]="vista() === 'tareas' ? 0 : -1" (click)="pestana.set('tareas')" (keydown.arrowRight)="pestana.set('clientes')" data-tour="tareas">
+          Qué hay que hacer
+          @if (pendientes()) {
+            <span class="ej-pestana-num" [class.ej-pestana-num-grave]="conteoErrores().grave">{{ pendientes() }}</span>
+          } @else {
+            <span class="ej-pestana-num ej-pestana-num-ok" aria-label="todo hecho">✓</span>
+          }
+        </button>
+        <button type="button" role="tab" id="tab-clientes" class="ej-pestana" aria-controls="t-clientes" [attr.aria-selected]="vista() === 'clientes'" [attr.tabindex]="vista() === 'clientes' ? 0 : -1" (click)="pestana.set('clientes')" (keydown.arrowLeft)="pestana.set('tareas')" data-tour="clientes-ej">
+          Clientes y archivos <span class="ej-pestana-num ej-pestana-num-tenue">{{ clientes().length }}</span>
+        </button>
+      </div>
+    }
+  </section>
+
+  <!-- Pausa entre clientes: espera una respuesta -->
+  @if (e.pausa; as p) {
+    <section class="mf-aviso mf-aviso-alerta flex flex-wrap items-center gap-4" role="alertdialog" aria-labelledby="t-pausa">
+      <span class="mono flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-aviso text-lg font-bold" aria-hidden="true">{{ segundosPausa() }}</span>
+      <div class="min-w-0 flex-1">
+        <strong id="t-pausa">
+          Terminó {{ p.cliente }}.
+          @if (siguienteCliente(); as s) { Sigue {{ s }} en {{ segundosPausa() }} s. } @else { Sigue en {{ segundosPausa() }} s. }
+        </strong>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="mf-btn" (click)="store.responder('continuar')" [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">Continuar ahora</button>
+        <button type="button" class="mf-btn mf-btn-suave" (click)="store.responder('no_preguntar')" [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">No preguntar más</button>
+        <button type="button" class="mf-btn mf-btn-suave" (click)="frenar()" [disabled]="e.frenar_pedido || !perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">Frenar acá</button>
+        <button type="button" class="mf-btn mf-btn-peligro" (click)="store.responder('cancelar')" [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">Cancelar todo</button>
+      </div>
+    </section>
+  }
+
+  <!-- Qué hay que hacer: los hallazgos como órdenes, agrupados por lo que hay que hacer con ellos -->
+  @if (vista() === 'tareas') {
+    @let nSel = seleccionados().length;
+    <section class="mf-panel tr-panel" role="tabpanel" aria-labelledby="tab-tareas" id="t-tareas" [attr.aria-busy]="aplicando()">
+      @if (clientesConTareas().length > 1) {
+        <div class="tr-filtro" role="group" aria-label="Ver las tareas de">
+          @for (n of clientesConTareas(); track n) {
+            <button type="button" class="tr-pill" [attr.aria-pressed]="filtroCliente() === n" (click)="elegirCliente(n)" [title]="n">
+              <span class="tr-pill-nombre">{{ n }}</span> <span class="tr-pill-num">{{ pendientesDe(n) }}</span>
+            </button>
+          }
+          <button type="button" class="tr-pill" [attr.aria-pressed]="filtroCliente() === null" (click)="elegirCliente(null)">
+            Todos <span class="tr-pill-num">{{ pendientes() }}</span>
+          </button>
+        </div>
+      }
+
+      <header class="tr-cab">
+        <dl class="tr-cifras">
+          @for (c of cifras(); track c.titulo) {
+            <div [attr.data-tono]="c.tono"><dt>{{ c.titulo }}</dt><dd>{{ c.valor }} @if (c.detalle) { <small>{{ c.detalle }}</small> }</dd></div>
+          }
+        </dl>
+        <button type="button" class="mf-btn mf-btn-suave" (click)="verErrores()" [disabled]="aplicando()" data-tour="hallazgos">Ver todos los hallazgos</button>
+      </header>
+
+      @if (!pendientesVista()) {
+        <p class="tr-listo" role="status"><strong>No queda nada por hacer.</strong> Los cambios aplicados quedaron en el mismo Excel y el control se volvió a cruzar.</p>
+      }
+
+      @for (x of corregidos(); track x.cliente + x.operacion) {
+        <details class="tr-actualizado">
+          <summary>
+            <strong>✓ {{ x.cambios.length === 1 ? '1 cambio aplicado' : x.cambios.length + ' cambios aplicados' }}</strong>
+            <span>{{ x.cliente }} · {{ x.operacion }}. Falta hacer lo mismo en {{ esPropio(x.cliente) ? 'el sistema del cliente' : 'Xubio' }}.</span>
+          </summary>
+          <ul class="tr-arreglos">
+            @for (c of x.cambios; track $index) {
+              <li><span class="mono">{{ c.comprobante }}</span> · {{ c.campo }}: <s class="tr-arreglo-antes">{{ c.antes }}</s> → <strong class="tr-arreglo-despues">{{ c.despues }}</strong></li>
+            }
+          </ul>
+        </details>
+      }
+
+      @for (g of gruposTareas(); track g.id) {
+        <section class="tr-grupo" [attr.data-grupo]="g.id" [attr.aria-labelledby]="'g-' + g.id">
+          <header class="tr-grupo-cab">
+            <div>
+              <h3 [id]="'g-' + g.id">{{ g.titulo }}</h3>
+              <p>{{ g.ayuda }}</p>
+            </div>
+            @if (g.id === 'xubio' && (cambios().length || aplicando())) {
+              @if (aplicando()) {
+                <span class="tr-aplicando" role="status"><span class="ej-spinner" aria-hidden="true"></span> Corrigiendo el Excel y volviendo a cruzar…</span>
+              } @else if (nSel) {
+                <button type="button" class="mf-btn mf-btn-ok" (click)="aplicarCambios()" [disabled]="!perspectiva.canEdit()"
+                  [title]="perspectiva.motivoBloqueo() ?? 'Corrige el Libro IVA con el dato de ARCA y vuelve a cruzar'">Aplicar {{ nSel }} {{ nSel === 1 ? 'cambio' : 'cambios' }} en el Excel</button>
+              } @else {
+                <span class="tr-pista">Tildá los que querés corregir en el Excel con el dato de ARCA.</span>
+              }
+            }
+          </header>
+
+          <ul class="tr-lista">
+            @for (tarea of g.tareas; track tarea.clave; let i = $index) {
+              @let nCambios = cambiosDe(tarea.advertencia).length;
+              @let idCheck = 'tr-' + g.id + '-' + i;
+              @let faltantes = faltantesDe(tarea.advertencia);
+              @let nTildadas = tildadas(tarea.advertencia, faltantes);
+              @let subido = subidoDe(tarea.advertencia);
+              @if (tarea.advertencia.tipo === 'faltante_en_xubio' && faltantes.length) {
+                @let suma = totalDe(tarea.advertencia, faltantes);
+                @let abierta = listaAbierta(tarea.clave, i === 0);
+                <li class="tr-tarea tr-faltantes">
+                  <div class="tr-falt-cab">
+                    <div class="tr-texto">
+                      <span class="tr-orden">{{ tarea.operacion }}: {{ faltantes.length }} {{ faltantes.length === 1 ? 'comprobante' : 'comprobantes' }}</span>
+                      <span class="tr-meta">{{ tarea.cliente }}@if (!esPropio(tarea.cliente) && nTildadas < faltantes.length) { · {{ nTildadas }} {{ nTildadas === 1 ? 'tildado' : 'tildados' }} para subir }</span>
+                      @if (sinExtracto(tarea.advertencia); as n) {
+                        <span class="tr-alerta">{{ n }} {{ n === 1 ? 'es liquidación bancaria' : 'son liquidaciones bancarias' }}: cargá en Xubio el extracto del banco, no la liquidación suelta.</span>
+                      }
+                    </div>
+                    <dl class="tr-sumas" [attr.title]="esPropio(tarea.cliente) ? null : 'Suma de lo tildado. Las notas de crédito restan.'">
+                      <div><dt>IVA</dt><dd>{{ importeAr(suma.iva) }}</dd></div>
+                      <div><dt>Total</dt><dd>{{ importeAr(suma.total) }}</dd></div>
+                    </dl>
+                    <span class="tr-acciones">
+                      @if (subido) {
+                        <button type="button" class="mf-btn" (click)="volverAControlar(tarea.advertencia)" [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">Volver a controlar</button>
+                      } @else {
+                        <button type="button" class="mf-btn mf-btn-suave" (click)="marcarSubido(tarea.advertencia, true)" [disabled]="!perspectiva.canEdit() || marcando()"
+                          [title]="perspectiva.motivoBloqueo() ?? 'Si ya los cargaste por tu cuenta. Queda «Al día» cuando vuelvas a controlar y no falte nada.'">{{ esPropio(tarea.cliente) ? 'Ya los cargué' : 'Ya los subí' }}</button>
+                        @if (puedeSubir(tarea.advertencia)) {
+                          <button type="button" class="mf-btn" (click)="subirAXubio(tarea.advertencia)" [disabled]="!perspectiva.canEdit() || !nTildadas"
+                            [title]="perspectiva.motivoBloqueo() ?? (nTildadas ? 'Lleva los tildados a «Subir a Xubio», listos para cargar' : 'Tildá al menos un comprobante')">Subir {{ nTildadas }} a Xubio</button>
+                        } @else if (destinoVisible(tarea); as d) {
+                          <button type="button" class="mf-btn mf-btn-suave" (click)="irA(tarea)">{{ d.texto }}</button>
+                        }
+                      }
+                    </span>
+                  </div>
+                  @if (subido) {
+                    <p class="tr-subido" role="status">
+                      <span><strong>✓ {{ textoSubido(tarea.advertencia, subido) }}.</strong> Volvé a controlar para confirmar que no falte nada.</span>
+                      <button type="button" class="mf-btn-link" (click)="marcarSubido(tarea.advertencia, false)" [disabled]="!perspectiva.canEdit() || marcando()">Deshacer</button>
+                    </p>
+                  }
+                  <button type="button" class="tr-desplegar" (click)="alternarLista(tarea.clave, !abierta)" [attr.aria-expanded]="abierta">{{ abierta ? 'Ocultar comprobantes' : esPropio(tarea.cliente) ? 'Ver comprobantes' : 'Ver y elegir comprobantes' }}</button>
+                  @if (abierta) {
+                    <div class="tr-falt-tabla">
+                      <table>
+                        <thead><tr>
+                          @if (!esPropio(tarea.cliente)) {
+                          <th class="tr-falt-sel">
+                            <input type="checkbox" [checked]="nTildadas === faltantes.length" [indeterminate]="nTildadas > 0 && nTildadas < faltantes.length"
+                              [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo() ?? 'Tildar / destildar todos'" aria-label="Subir todos" (change)="alternarTodas(tarea.advertencia, faltantes, $event)" />
+                          </th>
+                          }<th class="tr-falt-fecha">Fecha</th><th class="tr-falt-tipo">Tipo</th><th class="tr-falt-comp">Comprobante</th><th class="tr-falt-cuit">CUIT</th><th>Razón social</th><th class="num tr-falt-iva">IVA</th><th class="num">Total</th></tr></thead>
+                        <tbody>
+                          @for (f of faltantes.slice(0, maxFaltantes); track $index) {
+                            @let va = incluida(tarea.advertencia, f);
+                            @let esNc = f.tipo.startsWith('NC');
+                            <tr [class.tr-falt-fuera]="!va && !esPropio(tarea.cliente)">
+                              @if (!esPropio(tarea.cliente)) {
+                              <td class="tr-falt-sel">
+                                <input type="checkbox" [checked]="va" [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()"
+                                  [attr.aria-label]="'Subir ' + f.comprobante" (change)="alternarFila(tarea.advertencia, f, $event)" />
+                              </td>
+                              }
+                              <td>{{ f.fecha }}</td>
+                              <td [title]="f.tipoCompleto"><span class="tr-falt-tipo-et" [class.nc]="esNc">{{ f.tipo }}</span></td>
+                              <td class="mono">{{ f.comprobante }}</td>
+                              <td class="mono tr-falt-cuit">{{ f.cuit }}</td>
+                              <td class="tr-falt-razon" [title]="f.nota ? f.razon + ' · ' + f.nota : f.razon">
+                                @if (f.nota) { <span class="tr-falt-nota">{{ f.nota }}</span> }
+                                {{ f.razon }}
+                              </td>
+                              <td class="num tr-falt-iva" [class.tr-falt-nc]="esNc">{{ importeAr(f.montos.iva) }}</td>
+                              <td class="num" [class.tr-falt-nc]="esNc">{{ importeAr(f.montos.total) }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                    @if (faltantes.length > maxFaltantes) {
+                      <button type="button" class="mf-btn-link tr-falt-mas" (click)="verDetalle(tarea)">Ver los {{ faltantes.length }} comprobantes</button>
+                    }
+                  }
+                </li>
+              } @else if (nCambios) {
+              <!-- Corrección: el checkbox la elige para aplicarla en el Excel (no la da por hecha) -->
+              @let nElegidos = elegidos(tarea.advertencia);
+              <li class="tr-tarea" [class.tr-elegida]="nElegidos > 0">
+                <input type="checkbox" class="tr-check" [id]="idCheck" [checked]="nElegidos === nCambios" [indeterminate]="nElegidos > 0 && nElegidos < nCambios"
+                  [disabled]="!perspectiva.canEdit() || aplicando()" [attr.title]="perspectiva.motivoBloqueo() ?? 'Elegir para corregirlo en el Excel con el dato de ARCA'" (change)="alternarCambios(tarea.advertencia, $event)" />
+                <label class="tr-texto" [for]="idCheck">
+                  <span class="tr-orden">{{ tarea.orden }}</span>
+                  <span class="tr-meta">{{ tarea.cliente }}@if (tarea.operacion) { · {{ tarea.operacion }}}@if (nElegidos && nElegidos < nCambios) { · {{ nElegidos }} de {{ nCambios }} elegidos }</span>
+                </label>
+                <span class="tr-acciones">
+                  <button type="button" class="mf-btn mf-btn-suave" (click)="verDetalle(tarea)" [disabled]="aplicando()">{{ nCambios === 1 ? 'Ver la diferencia' : 'Ver y elegir cuáles' }}</button>
+                </span>
+              </li>
+              } @else {
+              <li class="tr-tarea">
+                <div class="tr-texto">
+                  <span class="tr-orden">{{ tarea.orden }}</span>
+                  <span class="tr-meta">{{ tarea.cliente }}@if (tarea.operacion) { · {{ tarea.operacion }}}</span>
+                  @if (g.id === 'primero' || g.id === 'prioridad') { <span class="tr-meta">{{ tarea.porque }}</span> }
+                </div>
+                <span class="tr-acciones">
+                  @if (tarea.advertencia.comprobantes.length) {
+                    <button type="button" class="mf-btn mf-btn-suave" (click)="verDetalle(tarea)" [title]="tarea.porque">{{ g.id === 'cliente' ? 'Ver y armar el mail' : 'Ver la diferencia' }}</button>
+                  }
+                  @if (destinoVisible(tarea); as d) {
+                    <button type="button" class="mf-btn" (click)="irA(tarea)">{{ d.texto }}</button>
+                  }
+                </span>
+              </li>
+              }
+            }
+          </ul>
+        </section>
+      }
+
+    </section>
+  }
+
+  <!-- Clientes: una fila por cliente con sus tres etapas, sus tareas y sus Excel -->
+  @if (vista() === 'clientes') {
+  <section class="mf-panel ej-resultados" [attr.aria-labelledby]="hayTareas() ? 'tab-clientes' : 't-clientes-ej'" id="t-clientes" [attr.role]="hayTareas() ? 'tabpanel' : null" [attr.data-tour]="hayTareas() ? null : 'clientes-ej'">
+    @if (!hayTareas()) {
+      <header class="ej-resultados-cab">
+        <h2 id="t-clientes-ej">Resultados por cliente</h2>
+        <p>{{ activa() ? 'Los archivos aparecen acá a medida que el bot termina cada paso.' : 'Los pasos de cada cliente y los Excel que dejó el control.' }}</p>
+      </header>
+    }
+    @if (errorDescarga(); as err) { <app-alerta class="mb-2 block" nivel="error" [mensajes]="[err]" [descartable]="true" (cerrado)="errorDescarga.set(null)" /> }
+    <ul class="ej-clientes">
+      @for (c of clientes(); track c.nombre) {
+        <li>
+          <details class="ej-cliente" [open]="clientes().length === 1 || c.conError || c.pendientes > 0 || c.origen.estado === 'en_curso'" [class.ej-cliente-error]="c.conError">
+            <summary>
+              <svg class="ej-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+              <span class="ej-cliente-nombre" [title]="c.nombre">{{ c.nombre }}</span>
+              <span class="ej-etapas" [attr.aria-label]="'Pasos de ' + c.nombre">
+                @for (et of c.etapas; track et.id) {
+                  <span class="ej-etapa-chip" [attr.data-estado]="et.estado" [title]="et.titulo + ': ' + textoEtapa[et.estado]">
+                    @switch (et.estado) {
+                      @case ('ok') { <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7" /></svg> }
+                      @case ('error') { <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg> }
+                      @case ('procesando') { <span class="ej-spinner" aria-hidden="true"></span> }
+                      @case ('aviso') { <span aria-hidden="true">!</span> }
+                      @default { <span aria-hidden="true">–</span> }
+                    }
+                    {{ et.titulo }}
+                  </span>
+                }
+              </span>
+              <span [class]="c.insignia.clase" class="ej-pildora shrink-0"><span class="mf-punto" [class.mf-latido]="c.insignia.latido" aria-hidden="true"></span>{{ c.insignia.texto }}</span>
+            </summary>
+
+            <div class="ej-cliente-cuerpo">
+              <!-- Mientras corre: ARCA → Xubio (o Libro IVA, sin Xubio) → Auditoría con su estado, el paso de ahora y el avance del cliente -->
+              @if (activa()) {
+                <div class="ej-cli-avance">
+                  <ol class="ej-stepper" [attr.aria-label]="'Pasos de ' + c.nombre">
+                    @for (et of c.etapas; track et.id; let n = $index) {
+                      <li class="ej-etapa" [attr.data-estado]="et.estado">
+                        <span class="ej-etapa-icono" aria-hidden="true">
+                          @switch (et.estado) {
+                            @case ('ok') { <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7" /></svg> }
+                            @case ('error') { <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg> }
+                            @case ('procesando') { <span class="ej-spinner"></span> }
+                            @case ('aviso') { ! }
+                            @case ('omitido') { – }
+                            @default { {{ n + 1 }} }
+                          }
+                        </span>
+                        <span class="ej-etapa-nombre">{{ et.titulo }}</span>
+                        <span class="ej-etapa-estado">
+                          @if (et.estado === 'procesando') { <span class="mf-punto mf-latido" aria-hidden="true"></span> }
+                          {{ textoEtapa[et.estado] }}
+                        </span>
+                      </li>
+                    }
+                  </ol>
+                  <div class="ej-cli-avance-texto" aria-live="polite">
+                    <span>
+                      @if (c.pasoActual) { Ahora: <strong>{{ c.pasoActual }}</strong> }
+                      @else if (c.origen.estado === 'pendiente') { En espera: arranca cuando termine el cliente anterior. }
+                      @else if (c.origen.estado === 'en_curso') { Preparando el siguiente paso… }
+                      @else { Terminó este cliente. }
+                    </span>
+                    <strong class="tabular-nums">{{ c.avance }}%</strong>
+                  </div>
+                  <div class="mf-barra" role="progressbar" [attr.aria-valuenow]="c.avance" aria-valuemin="0" aria-valuemax="100" [attr.aria-label]="'Avance de ' + c.nombre">
+                    <div class="mf-barra-relleno" [style.width.%]="c.avance"></div>
+                  </div>
+                </div>
+              }
+              @if (!activa() && c.pendientes) {
+                <div class="ej-cli-tareas">
+                  <span><strong>{{ c.pendientes }} {{ c.pendientes === 1 ? 'tarea' : 'tareas' }}</strong> por hacer con este cliente</span>
+                  <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="verTareasDe(c.nombre)">Ver sus tareas →</button>
+                </div>
+              }
+              @for (p of c.problemas; track p.titulo) {
+                <app-alerta class="block" [nivel]="p.nivel" [titulo]="p.titulo" [mensajes]="[p.mensaje]" />
+              }
+
+              @if (c.archivos.length) {
+                <div class="ej-carpeta">
+                  <div class="ej-carpeta-ruta">
+                    <button type="button" class="ej-carpeta-titulo" (click)="alternarCarpeta(c.nombre)" [attr.aria-expanded]="carpetaAbierta(c.nombre)">
+                      <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" /></svg>
+                      Archivos ({{ c.archivos.length }})
+                      <span class="mf-tenue text-xs font-semibold">{{ carpetaAbierta(c.nombre) ? 'Ocultar ▴' : 'Mostrar ▾' }}</span>
+                    </button>
+                    <button type="button" class="mf-btn mf-btn-suave mf-btn-chico ml-auto" (click)="descargarTodos(c)" [disabled]="descargando() === c.indice + '/*'"
+                      title="Te pregunta en qué carpeta guardar todos los archivos del control.">
+                      {{ descargando() === c.indice + '/*' ? 'Eligiendo carpeta…' : 'Descargar todos' }}
+                    </button>
+                  </div>
+                  @if (carpetaAbierta(c.nombre)) {
+                    @for (g of c.gruposArchivos; track g.titulo) {
+                    <p class="ej-archivos-grupo">{{ g.titulo }} <span>· {{ g.archivos.length }}</span></p>
+                    <ul class="ej-archivos">
+                      @for (a of g.archivos; track a.nombre) {
+                        @let clave = c.indice + '/' + a.nombre;
+                        <li class="ej-archivo" [attr.data-tipo]="a.tipo">
+                          <span class="ej-archivo-icono" aria-hidden="true">{{ a.nombre.slice(a.nombre.lastIndexOf('.') + 1) }}</span>
+                          <span class="ej-archivo-texto">
+                            <span class="ej-archivo-nombre" [title]="a.nombre">{{ a.nombre }}</span>
+                            <span class="ej-archivo-meta">
+                              <span class="mf-badge" [class.mf-badge-ok]="a.tipo === 'auditoria'" [class.mf-badge-acento]="a.tipo === 'arca' || a.tipo === 'xubio'">{{ etiquetaDe(c.nombre, a.tipo) }}</span>
+                              <span class="tabular-nums">{{ tamanoLegible(a.tamano) }}</span>
+                            </span>
+                          </span>
+                          <span class="ej-archivo-acciones">
+                            @if (sePuedeVer(a.nombre)) {
+                              <button type="button" class="ej-archivo-btn" (click)="ver(c, a)" [attr.aria-label]="'Ver ' + a.nombre" title="Ver sin descargar">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+                                Ver
+                              </button>
+                            }
+                            <button type="button" class="ej-archivo-btn ej-archivo-bajar" [class.ej-archivo-bajar-fuerte]="a.tipo === 'auditoria'" (click)="descargar(c, a)" [disabled]="descargando() === clave" [attr.aria-label]="'Descargar ' + a.nombre">
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14" /></svg>
+                              {{ descargando() === clave ? 'Descargando…' : 'Descargar' }}
+                            </button>
+                          </span>
+                        </li>
+                      }
+                    </ul>
+                    }
+                  }
+                </div>
+              } @else if (!activa() && !c.problemas.length && !c.pendientes) {
+                <p class="mf-tenue m-0 text-sm">{{ c.origen.estado === 'pendiente' ? 'Todavía no empezó.' : c.origen.estado === 'en_curso' ? 'Bajando los archivos…' : 'Sin archivos generados.' }}</p>
+              }
+            </div>
+          </details>
+        </li>
+      }
+    </ul>
+  </section>
+  }
+
+}
+
+</div>
+</div>
+
+<app-historial-controles #historial [actual]="e?.id" (borradoActual)="irAlUltimo()" />
+<app-borrador-gmail [sugerida]="cuentaXubio()" (cerrado)="alCerrarGmail()" />
+<app-vista-archivo [abierta]="vistaAbierta()" [nombre]="vistaNombre()" [vista]="vistaDatos()" [cargando]="vistaCargando()" (cerrado)="vistaAbierta.set(false)" />

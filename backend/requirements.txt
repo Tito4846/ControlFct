@@ -1,0 +1,36 @@
+# Backend HTTP + bots.
+# Versiones fijas: son con las que pasan los tests. Una versión nueva de pandas
+# cambió cómo se asignan números a columnas de texto y rompía el cruce; antes de
+# subir una, correr `python -m pytest backend/tests`.
+fastapi==0.165.0
+# La instala fastapi. Con la 1.46.0, fastapi 0.165.0 contesta 500 a todos los pedidos.
+opentelemetry-api==1.45.2
+uvicorn==0.54.0
+pydantic==2.14.3
+
+# Cifrado en reposo de las credenciales (Fernet)
+cryptography==50.0.2
+
+# Scraping y planillas (mismas que la app de escritorio)
+playwright==1.65.1
+openpyxl==3.1.5
+pandas==3.1.1
+numpy==2.5.4
+
+# Comprobantes desde PDF, fotos, CSV y .xls (backend/app/extraccion).
+# El OCR usa Tesseract (programa aparte): build_app.ps1 lo mete en el instalador.
+xlrd==2.0.2
+# El Excel para Xubio sale en .xls, como sus modelos de importación.
+xlwt==1.3.0
+pypdfium2==5.15.2
+pillow==13.0.0
+zxing-cpp==3.1.1
+pytesseract==0.3.13
+# Preprocesado de fotos y tiques térmicos antes de Tesseract (extraccion/tesseract.py).
+opencv-python-headless==5.1.0.95
+
+# Conversor De Facturas: las imágenes se leen con Gemini si hay GEMINI_API_KEY
+# (backend/app/extraccion/gemini.py); sin clave o si falla, con el OCR local.
+google-genai==3.6.1
+# Respaldo local opcional, más preciso que Tesseract, con Python 3.9–3.13
+# (paddlepaddle no tiene ruedas para 3.14): pip install paddleocr paddlepaddle

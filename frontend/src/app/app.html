@@ -1,0 +1,113 @@
+@if (sesion.necesitaIngresar()) {
+<!-- Versión web sin sesión -->
+<app-ingreso />
+} @else if (!sesion.sinSesion() && perspectiva.necesitaElegir()) {
+<!-- Sin perspectiva elegida: «¿Cómo deseas ingresar?» -->
+<app-elegir-perfil (elegido)="alElegirPerfil()" />
+} @else {
+<!-- Encabezado principal: fijo arriba al desplazarse -->
+<header class="cf-header">
+  <div class="cf-header-interior">
+    <!-- Fila superior: título e información -->
+    <div class="mb-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
+      <h1 class="m-0 text-[1.45rem] font-extrabold tracking-tight" title="Mis Comprobantes de ARCA contra los Libros IVA de Xubio">
+        Control de Facturas
+        @if (version()) {
+          <span class="cf-version" [title]="compilado() ? 'Versión ' + version() + ', armada el ' + compilado() : 'Versión ' + version()">v{{ version() }}</span>
+        }
+      </h1>
+      <div class="flex items-center gap-2">
+        <app-aviso-actualizacion />
+        <button type="button" class="cf-ayuda-recorrido" data-tour="ayuda-recorrido" (click)="verRecorrido()" aria-label="Ayuda: cómo se usa esta pantalla" title="Ayuda: te muestro paso a paso cómo se usa esta pantalla">?</button>
+      </div>
+    </div>
+
+    <!-- Fila inferior: pestañas y acciones -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <nav class="flex flex-wrap gap-2" aria-label="Secciones">
+        @if (perspectiva.canEdit()) {
+          <a routerLink="/control" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">Nuevo control</a>
+        }
+        <a routerLink="/ejecuciones" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">
+          Ejecuciones
+          @if (ejecucion.hayActiva()) {
+            <span class="cf-tab-badge !bg-emerald-600" title="Hay un control en curso"><span class="mf-punto mf-latido" aria-hidden="true"></span>En curso</span>
+          }
+        </a>
+        <a routerLink="/convertir-aux" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">Subir a Xubio</a>
+        <a routerLink="/pasar-a-excel" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">
+          Conversor de facturas
+          @if (lectura.leyendo()) {
+            <span class="cf-tab-badge" title="Está leyendo: podés seguir en otra pantalla"><span class="mf-punto mf-latido" aria-hidden="true"></span>Leyendo…</span>
+          } @else if (lectura.resultado() === 'listo') {
+            <span class="cf-tab-badge !bg-emerald-600" title="Terminó de leer: entrá para revisarlo">✓ Listo</span>
+          } @else if (lectura.resultado() === 'error') {
+            <span class="cf-tab-badge !bg-red-600" title="No se pudo leer: entrá para ver por qué">No se leyó</span>
+          }
+        </a>
+        <a routerLink="/clientes" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">
+          Clientes
+          @if (clientes.lista().length) {
+            <span class="cf-tab-badge" [title]="clientes.incompletos() + ' con datos incompletos'">{{ clientes.lista().length }}</span>
+          }
+        </a>
+      </nav>
+
+      <!-- Controles de la derecha -->
+      <div class="flex flex-wrap items-center gap-2">
+        @if (sesion.conectado() && sesion.usuario(); as u) {
+          @if (sesion.administra()) {
+            <a routerLink="/usuarios" routerLinkActive="activo" class="cf-control cf-control-gris inline-flex items-center">Usuarios</a>
+          }
+          <span class="cf-control inline-flex items-center" [title]="u.nivel_nombre ?? ''">{{ u.nombre }}{{ u.nivel_nombre && u.nivel_nombre !== u.nombre ? ' · ' + u.nivel_nombre : '' }}</span>
+          <button type="button" class="cf-control cf-control-gris" (click)="sesion.salir()">Salir</button>
+        }
+        @if (perspectiva.vistasActivas) {
+          <span class="cf-vista" [class.cf-vista-total]="perspectiva.canEdit()"
+            [title]="perspectiva.canEdit() ? 'Puede usar todas las acciones' : 'Ve todo y descarga; el resto de las acciones está bloqueado'">
+            Vista: {{ perspectiva.nombre() }}
+          </span>
+          @if (perspectiva.puedeAccesoTotal()) {
+            <button type="button" class="cf-control cf-control-gris" (click)="cambiarPerfil()">Cambiar perfil</button>
+          }
+        }
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="mf-main">
+  @if (sesion.sinSesion(); as motivo) {
+    <div class="mf-aviso mf-aviso-error mx-auto mt-10 w-full max-w-lg" role="alert">
+      <strong>No hay una sesión de ContadorWeb.</strong>
+      <p>{{ motivo }}</p>
+    </div>
+  } @else {
+    @if (faltaChrome()) {
+      <div class="mf-aviso mf-aviso-error mx-auto mt-4 w-full max-w-3xl" role="alert">
+        <strong>Falta Google Chrome.</strong>
+        <p>El bot entra a ARCA con Google Chrome y {{ enEstaPc() ? 'esta PC' : 'el servidor' }} no lo tiene instalado. Instalalo desde google.com/chrome y volvé a abrir la app.</p>
+      </div>
+    }
+    <router-outlet />
+  }
+
+  <footer class="mf-pie">
+    <span>Control de Facturas{{ version() ? ' · versión ' + version() : '' }}{{ compilado() ? ' · armada el ' + compilado() : '' }}</span>
+  </footer>
+</main>
+
+<!-- Volver arriba -->
+@if (hayScroll()) {
+  <button type="button" class="cf-flotante" (click)="saltar()" aria-label="Volver arriba" title="Volver arriba">
+    <svg class="h-5 w-5 rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 5v14M5 12l7 7 7-7" />
+    </svg>
+  </button>
+}
+
+}
+
+<app-toasts />
+<app-ultima-descarga />
+<app-recorrido />

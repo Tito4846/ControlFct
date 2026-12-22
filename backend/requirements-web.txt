@@ -1,0 +1,3 @@
+# Versión web (Dockerfile): además de requirements.txt, el cliente de PostgreSQL.
+-r requirements.txt
+psycopg[binary]==3.3.9

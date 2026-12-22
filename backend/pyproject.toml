@@ -1,0 +1,39 @@
+[project]
+name = "api-control-fct"
+version = "0.1.0"
+description = "Control de facturas (compras y ventas): ARCA Mis Comprobantes contra los libros IVA de Xubio"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110.0",
+    "uvicorn>=0.30.0",
+    "pydantic>=2.9.0",
+    # Cifrado en reposo de las credenciales (Fernet).
+    "cryptography>=42.0.0",
+    # Bots (app/bots) y auditoría (app/auditor).
+    # Usan el Chrome instalado (channel="chrome"): no hace falta `playwright install`.
+    "playwright>=1.40.0",
+    "pandas>=2.2.0",
+    "numpy>=1.26.0",
+    "openpyxl>=3.1.2",
+    # Comprobantes desde PDF, fotos, CSV y .xls (app/extraccion).
+    "xlrd>=2.0.1",
+    "xlwt>=1.3.0",
+    "pypdfium2>=4.30.0",
+    "pillow>=10.0.0",
+    "zxing-cpp>=2.2.0",
+    "pytesseract>=0.3.10",
+    # Conversor De Facturas: imágenes leídas con Gemini si hay GEMINI_API_KEY.
+    "google-genai>=1.0.0",
+    # Preprocesado de imágenes antes del OCR local (extraccion/tesseract.py y paddle.py).
+    "opencv-python-headless>=4.10",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "httpx2>=2.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
