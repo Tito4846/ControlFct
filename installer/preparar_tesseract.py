@@ -16,12 +16,16 @@ Uso: python preparar_tesseract.py <carpeta de Tesseract> <destino>
 
 from __future__ import annotations
 
+import os
 import shutil
 import struct
 import sys
 from pathlib import Path
 
 IDIOMAS = ("spa", "eng")
+# El instalador de Tesseract no trae el español si no se tilda: se toma de la app ya
+# instalada en esta PC, que sí lo tiene.
+RESPALDO = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "ControlFCT" / "_internal" / "tesseract" / "tessdata"
 
 
 # --- Tabla de importaciones ----------------------------------------------------------
@@ -145,6 +149,8 @@ def preparar(origen: Path, destino: Path) -> None:
     idiomas = []
     for idioma in IDIOMAS:
         datos = origen / "tessdata" / f"{idioma}.traineddata"
+        if not datos.exists():
+            datos = RESPALDO / datos.name
         if datos.exists():
             shutil.copy2(datos, destino / "tessdata" / datos.name)
             idiomas.append(idioma)
@@ -153,7 +159,7 @@ def preparar(origen: Path, destino: Path) -> None:
     print(f"Tesseract: {len(archivos) - 1} DLL, idiomas {', '.join(idiomas) or 'ninguno'}, "
           f"{total / 1e6:.0f} MB (sin depuración: {ahorro / 1e6:.0f} MB menos)")
     if "spa" not in idiomas:
-        print("AVISO: sin spa.traineddata (español): el OCR lee peor los acentos.")
+        sys.exit("Falta spa.traineddata (español) en la carpeta tessdata de Tesseract: sin él, el OCR lee peor.")
 
 
 if __name__ == "__main__":
