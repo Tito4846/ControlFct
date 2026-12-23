@@ -278,6 +278,30 @@ def _operacion_por_columnas(tabla: pd.DataFrame) -> str:
     return "Compras" if any("emisor" in _norm(c) for c in tabla.columns) else "Ventas"
 
 
+def _nc_como_arca(tabla: pd.DataFrame) -> pd.DataFrame:
+    """Las notas de crédito en positivo, como las informa ARCA y las espera la importación
+    de Xubio: en el Excel del control van en negativo para que la SUMA dé el neto. Los
+    controles viejos ya las traen en positivo y quedan igual."""
+    tipo = next((c for c in tabla.columns if _norm(c) in ("tipo", "tipo de comprobante")), None)
+    total = next((c for c in tabla.columns if _norm(c) in ("imp. total", "importe total")), None)
+    if tipo is None or total is None:
+        return tabla
+    restan = [
+        bool(re.search(r"credito", _norm(t))) and "factura" not in _norm(t) and (_numero(v) or 0) < 0
+        for t, v in zip(tabla[tipo], tabla[total])
+    ]
+    if not any(restan):
+        return tabla
+    tabla = tabla.copy()
+    for c in tabla.columns:
+        if re.search(r"^imp\.|importe|iva|neto|gravado|exent|tributo|total", _norm(c)):
+            tabla[c] = [
+                -v if resta and isinstance(v, (int, float)) and not _vacio(v) and v else v
+                for v, resta in zip(tabla[c].tolist(), restan)
+            ]
+    return tabla
+
+
 def detectar_faltantes(fuente) -> list[tuple[str, pd.DataFrame]]:
     """Las tablas de partidas de ARCA no encontradas en el Libro IVA que haya en el
     Excel, con su operación: [(«Ventas»|«Compras», tabla)].
@@ -293,7 +317,7 @@ def detectar_faltantes(fuente) -> list[tuple[str, pd.DataFrame]]:
             tabla = _tabla(pd.read_excel(libro, sheet_name=hoja, header=None))
             if tabla is None:
                 continue
-            encontradas.append((_operacion_por_texto(hoja) or _operacion_por_columnas(tabla), tabla))
+            encontradas.append((_operacion_por_texto(hoja) or _operacion_por_columnas(tabla), _nc_como_arca(tabla)))
     return encontradas
 
 

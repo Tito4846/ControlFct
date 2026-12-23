@@ -32,8 +32,9 @@ describe('Mail «Consultar al cliente»', () => {
         '',
         'También aclarar en la factura a qué centro de costo imputamos y, en el caso que fueron abonadas, aclarar de qué forma fueron canceladas.',
         '',
-        'Fecha | Comprobante | Cód. Autorización | Tipo Doc. Emisor | Nro. Doc. Emisor | Denominación Emisor | Imp. Neto Gravado | Imp. Op. Exentas | IVA | Imp. Total',
-        '01/10/2025 | Factura A-00004-00400205 | 74517958652179 | CUIT | 30-70731065-7 | NOVIT S. A. | 62.502,25 | - | 13.125,47 | 75.627,72',
+        'Fecha | Comprobante | Nro. Doc. Emisor | Denominación Emisor | Imp. Neto Gravado | Imp. Op. Exentas | IVA | Imp. Total',
+        '01/10/2025 | Factura A-00004-00400205 | 30-70731065-7 | NOVIT S. A. | 62.502,25 | - | 13.125,47 | 75.627,72',
+        'TOTAL |   |   |   | 62.502,25 | - | 13.125,47 | 75.627,72',
         '',
         'Quedamos a la espera, muchas gracias.',
         '',
@@ -42,7 +43,8 @@ describe('Mail «Consultar al cliente»', () => {
     );
     expect(m.html).toContain('border-collapse:collapse;border:1px solid #64748b');
     expect(m.html).toContain('<th style="border:1px solid #94a3b8;padding:5px 8px;background-color:#e2e8f0;font-weight:bold');
-    expect(m.html).toContain('text-align:center;white-space:nowrap">74517958652179<');
+    expect(m.html).toContain('text-align:center;white-space:nowrap">30-70731065-7<');
+    expect(m.html).not.toContain('74517958652179');
     expect(m.html).toContain('text-align:right;white-space:nowrap">62.502,25<');
     expect(m.html).toContain('text-align:right;white-space:nowrap;font-weight:bold">75.627,72<');
     expect(m.url).toContain('to=a%40b.com');
@@ -88,19 +90,37 @@ describe('Mail «Consultar al cliente»', () => {
     expect(new URL(m.url).searchParams.get('su')).toBe('Comprobantes de compras para cargar en Xubio · 10/2025 · PICCININI y ASOCIADOS S.A');
   });
 
-  it('IVA: el porcentaje de cada alícuota, varias juntas en la misma celda', () => {
+  it('IVA: una columna por alícuota con importe; lo no discriminado queda en «IVA»', () => {
     const iva = (pares: [string, number][]) =>
       tablaMail([{ origen: 'arca', fila: [], mail: fila([['IVA', pares.reduce((s, [, n]) => s + n, 0)], ...pares]) } as unknown as FilaConError]);
     const una = iva([['IVA 21%', 2100], ['IVA 10,5%', 0]]);
-    expect(una.columnas).toEqual(['IVA']);
-    expect(una.datos[0][0]).toBe('21%: 2.100,00');
-    expect(iva([['IVA 21%', 2100], ['IVA 10,5%', 525]]).datos[0][0]).toBe('21%: 2.100,00\n10,5%: 525,00');
+    expect(una).toEqual({ columnas: ['IVA 21%'], datos: [['2.100,00']], totales: [['2.100,00']] });
+    expect(iva([['IVA 21%', 2100], ['IVA 10,5%', 525]])).toEqual({ columnas: ['IVA 10,5%', 'IVA 21%'], datos: [['525,00', '2.100,00']], totales: [['525,00', '2.100,00']] });
+    const mezcla = tablaMail([
+      { origen: 'arca', fila: [], mail: fila([['IVA', 2100], ['IVA 21%', 2100]]) },
+      { origen: 'arca', fila: [], mail: fila([['IVA', 300], ['IVA 21%', 0]]) },
+    ] as unknown as FilaConError[]);
+    expect(mezcla).toEqual({ columnas: ['IVA 21%', 'IVA'], datos: [['2.100,00', '-'], ['-', '300,00']], totales: [['2.100,00', '300,00']] });
     const m = armarMail(
       { ...faltante, comprobantes: [{ origen: 'arca', fila: [], mail: fila([['IVA', 2625], ['IVA 21%', 2100], ['IVA 10,5%', 525]]) }] } as unknown as Advertencia,
       { emails: {}, periodo: '10/2025' },
     );
-    expect(m.html).toContain('21%: 2.100,00<br>10,5%: 525,00');
-    expect(m.texto).toContain('21%: 2.100,00 / 10,5%: 525,00');
+    expect(m.html).toContain('>IVA 10,5%</th>');
+    expect(m.html).toContain('>IVA 21%</th>');
+    expect(m.texto).toContain('IVA 10,5% | IVA 21%\n525,00 | 2.100,00');
+  });
+
+  it('las notas de crédito restan y el total al pie es la suma directa; con otra moneda, un total por cada una', () => {
+    const f = (tipo: string, neto: number, moneda: string) => ({
+      origen: 'arca', fila: [],
+      mail: fila([['Fecha', '01/12/2026'], ['Tipo', tipo], ['Imp. Neto Gravado', neto], ['IVA', neto * 0.21], ['IVA 21%', neto * 0.21], ['Imp. Total', neto * 1.21], ['Moneda', moneda]]),
+    });
+    const pesos = tablaMail([f('1 - Factura A', 1000, '$'), f('3 - Nota de Crédito A', 400, '$')] as unknown as FilaConError[]);
+    expect(pesos.columnas).not.toContain('Moneda');
+    expect(pesos.datos[1].slice(2)).toEqual(['-400,00', '-84,00', '-484,00']);
+    expect(pesos.totales).toEqual([['TOTAL', '', '600,00', '126,00', '726,00']]);
+    const mezcla = tablaMail([f('1 - Factura A', 1000, '$'), f('1 - Factura A', 100, 'USD')] as unknown as FilaConError[]);
+    expect(mezcla.totales.map((t) => [t[0], t[4]])).toEqual([['TOTAL $', '1.210,00'], ['TOTAL USD', '121,00']]);
   });
 
   it('abre Gmail con la cuenta configurada (authuser), el destinatario y el asunto', () => {

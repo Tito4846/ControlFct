@@ -621,6 +621,8 @@ def _columnas_mail_arca(df_arca, operacion, col_fecha, col_cuit, col_prov, col_t
         ("IVA", buscar("total iva") or next((c for c in columnas if c.strip().lower() == "iva"), None)),
         *alicuotas,
         ("Imp. Total", col_total),
+        # No se muestra si está todo en pesos: es para no sumar monedas distintas.
+        ("Moneda", buscar("moneda")),
     ]
 
 
@@ -1266,6 +1268,23 @@ def _debitos_bancarios_como_extracto(df_libro: pd.DataFrame, cuits_arca: pd.Seri
 def _es_nc(tipo) -> bool:
     t = str(tipo or "").lower()
     return ("crédito" in t or "credito" in t) and "factura" not in t
+
+
+def _restar_nc(ws, hasta_fila: int, cols_monto: list[int]) -> None:
+    """Pasa a negativo los importes de las notas de crédito, como en el Libro IVA de
+    Xubio, para que una SUMA directa dé el neto. ARCA las informa en positivo; las que
+    ya restan no se tocan (ver ``_signo_para_nc``)."""
+    col = _columnas(ws)
+    c_tipo, c_total = col.get("tipo"), col.get("imp. total") or col.get("total")
+    if not c_tipo or not c_total:
+        return
+    for r in range(2, hasta_fila + 1):
+        if not _es_nc(ws.cell(r, c_tipo).value) or _signo_para_nc(True, _numero(ws.cell(r, c_total).value) or 0.0) == 1:
+            continue
+        for c in cols_monto:
+            celda = ws.cell(r, c)
+            if isinstance(celda.value, (int, float)) and not isinstance(celda.value, bool) and celda.value:
+                celda.value = -celda.value
 
 
 def _comp_arca(tipo, pto, num) -> str | None:
@@ -2346,35 +2365,26 @@ def procesar_cruce(
     cols_faltantes = get_money_cols(ws_faltantes)
     aplicar_moneda(ws_faltantes, ws_faltantes.max_row, ws_faltantes.max_row, cols_faltantes)
 
-    # Notas de crédito: letra roja y en negativo en todas las hojas (el azul es
-    # solo para las diferencias de IVA). ARCA las trae en positivo: ahí solo cambia
-    # el formato, el valor guardado no se toca (las columnas «Ajustado» ya le
-    # ponen el signo). El Libro IVA ya las trae en negativo: solo la letra.
-    fmt_nc = '-#,##0.00;#,##0.00;"-"'
-
-    def pintar_nc(ws, hasta_fila: int, cols_monto: list[int]) -> list[int]:
+    # Notas de crédito: letra roja y el valor en negativo en todas las hojas (el azul
+    # es solo para las diferencias de IVA), así cualquier SUMA da el neto. Al subir a
+    # Xubio, csv_arca las vuelve a dejar en positivo, como las informa ARCA.
+    def pintar_nc(ws, hasta_fila: int, cols_monto: list[int]) -> None:
+        _restar_nc(ws, hasta_fila, cols_monto)
         col_tipo = get_col_letter_by_name(ws, 'tipo')
         if not col_tipo:
-            return []
+            return
         ancho = ws.max_column
-        filas_nc = []
         for r in range(2, hasta_fila + 1):
             tipo = str(ws[f"{col_tipo}{r}"].value or "").lower()
             if not (("crédito" in tipo or "credito" in tipo) and "factura" not in tipo):
                 continue
-            filas_nc.append(r)
             for c in range(1, ancho + 1):
                 celda = ws.cell(r, c)
                 celda.font = Font(bold=celda.font.bold, color="C00000")
-            for c in cols_monto:
-                celda = ws.cell(r, c)
-                if isinstance(celda.value, (int, float)) and not isinstance(celda.value, bool) and celda.value > 0:
-                    celda.number_format = fmt_nc
-        return filas_nc
 
     pintar_nc(ws_arca, max_row_arca, [c for c in money_cols_arca if c not in (idx_iva_ajust, idx_tot_ajust)])
     pintar_nc(ws_xubio, max_row_xubio, [c for c in money_cols_xubio if c < idx_s_iva])
-    nc_faltantes = pintar_nc(ws_faltantes, ws_faltantes.max_row, cols_faltantes)
+    pintar_nc(ws_faltantes, ws_faltantes.max_row, cols_faltantes)
 
     # Totales de los faltantes, separados por una fila vacía: el CSV para Xubio
     # lee la tabla hasta la primera fila vacía, así que no los toma.
@@ -2385,30 +2395,22 @@ def procesar_cruce(
         ws_faltantes.cell(f_tot, 1, "TOTALES").font = bold_font
         ws_faltantes.cell(f_tot + 1, 1, "TOTAL DE FACTURAS").font = bold_font
         ws_faltantes.cell(f_tot + 1, 2, n_falt).font = bold_font
-        # Las NC están guardadas en positivo pero se ven en negativo: restan.
-        tipo_f = get_col_letter_by_name(ws_faltantes, 'tipo') if nc_faltantes else None
         for c in cols_faltantes:
             let = get_column_letter(c)
-            formula = f"=SUM({let}2:{let}{fila_fin})"
-            if tipo_f:
-                formula += f'-2*SUMIFS({let}2:{let}{fila_fin},{tipo_f}2:{tipo_f}{fila_fin},"*Nota de Cr*",{let}2:{let}{fila_fin},">0")'
-            celda = ws_faltantes.cell(f_tot, c, formula)
+            celda = ws_faltantes.cell(f_tot, c, f"=SUM({let}2:{let}{fila_fin})")
             celda.font = bold_font
             celda.number_format = '#,##0.00;[Red]-#,##0.00;"-"'
     if not df_faltantes_usd_pesos.empty:
         cols_usd = get_money_cols(ws_usd)
         fin_usd = ws_usd.max_row
         aplicar_moneda(ws_usd, fin_usd, fin_usd, cols_usd)
-        tipo_u = get_col_letter_by_name(ws_usd, 'tipo') if pintar_nc(ws_usd, fin_usd, cols_usd) else None
+        pintar_nc(ws_usd, fin_usd, cols_usd)
         # Total en pesos de cada importe, con fórmula (como en Excel a mano).
         fila_total = fin_usd + 2
         ws_usd.cell(fila_total, 1, "TOTAL").font = Font(bold=True)
         for c in cols_usd:
             letra = get_column_letter(c)
-            formula = f"=SUM({letra}2:{letra}{fin_usd})"
-            if tipo_u:
-                formula += f'-2*SUMIFS({letra}2:{letra}{fin_usd},{tipo_u}2:{tipo_u}{fin_usd},"*Nota de Cr*",{letra}2:{letra}{fin_usd},">0")'
-            celda = ws_usd.cell(fila_total, c, formula)
+            celda = ws_usd.cell(fila_total, c, f"=SUM({letra}2:{letra}{fin_usd})")
             celda.number_format = '#,##0.00;[Red]-#,##0.00;"-"'
             celda.font = Font(bold=True)
 
@@ -2462,6 +2464,11 @@ def procesar_cruce(
             celda.value, celda.font, celda.number_format = n, bold_font, '0;[Red]-0;0'
 
     # Después de los anchos: el aviso no tiene que ensanchar la columna de la fecha.
+    if not df_faltantes_usd_pesos.empty:
+        n_usd = len(df_faltantes_usd_pesos)
+        ws_faltantes.cell(ws_faltantes.max_row + 1, 1, (
+            f"Los totales suman {n_usd} comprobante(s) en moneda extranjera sin convertir: en pesos están en «USD en pesos»."
+        )).font = Font(italic=True)
     if df_faltantes_usd_pesos.empty:
         ws_usd.cell(3, 1, f"No hay comprobantes en dólares entre los que faltan en el Libro IVA {operacion}.").font = Font(italic=True)
 

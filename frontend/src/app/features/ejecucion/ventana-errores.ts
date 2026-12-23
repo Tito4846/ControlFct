@@ -953,7 +953,7 @@ const adjuntos = new Map<string, { cliente: string; operacion: string | null }>(
 /** Columnas de importe: «62.502,25»; en cero, vacías o nulas (Factura C) «-». */
 const COLUMNAS_IMPORTE = /neto|exent|iva|total|suma|diferencia|tributo/i;
 /** Códigos y documentos: centrados en la tabla del mail. */
-const COLUMNAS_CODIGO = /punto de venta|número desde|numero desde|autoriz|tipo doc|nro\. doc|cuit|comprobante/i;
+const COLUMNAS_CODIGO = /punto de venta|número desde|numero desde|nro\. doc|cuit|comprobante/i;
 
 function celdaMail(columna: string, v: CeldaVista['valor'] | undefined): string {
   if (v === null || v === undefined || v === '') return COLUMNAS_IMPORTE.test(columna) ? '-' : '';
@@ -971,12 +971,70 @@ function celdaMail(columna: string, v: CeldaVista['valor'] | undefined): string 
 export interface TablaMail {
   columnas: string[];
   datos: string[][];
+  /** Las filas de total al pie. */
+  totales: string[][];
+  /** Un segundo cuadro, solo para avisar: lo que no figura en ARCA por un motivo conocido. */
+  informativo?: Omit<TablaMail, 'informativo'>;
+}
+
+const PIE_INFORMATIVO =
+  'Además, les informamos estos otros comprobantes que tampoco figuran en ARCA, por el motivo que se indica en cada uno. Es solo para su conocimiento: no hace falta que los confirmen.';
+
+/**
+ * El total al pie: la suma directa de cada columna de importes, tal como se ve (las notas de
+ * crédito ya van en negativo). `grupos`: de qué moneda u operación es cada fila; si hay más
+ * de uno, un total por cada uno (sumar pesos con dólares, o ventas con compras, no dice nada).
+ */
+function totalesMail(columnas: readonly string[], datos: readonly string[][], grupos: readonly string[]): string[][] {
+  const distintos = [...new Set(grupos)];
+  return distintos.map((g) =>
+    columnas.map((c, i) => {
+      if (COLUMNAS_IMPORTE.test(c)) {
+        const centavos = datos.reduce((s, fila, n) => s + (grupos[n] === g ? Math.round((aNumero(fila[i]) ?? 0) * 100) : 0), 0);
+        return celdaMail(c, centavos / 100);
+      }
+      return i ? '' : distintos.length > 1 ? `TOTAL ${g}` : 'TOTAL';
+    }),
+  );
 }
 
 /** «IVA 21%», «IVA 10,5%»…: el IVA de una alícuota (el número es el porcentaje). */
 const COLUMNA_ALICUOTA = /^\s*(?:imp\.?\s*)?iva\s*(\d+(?:[.,]\d+)?)\s*%?\s*$/i;
 /** Las tres columnas de ARCA que en el mail van juntas en «Comprobante». */
 const PARTES_COMPROBANTE = ['Tipo', 'Punto de Venta', 'Número Desde'] as const;
+
+/** Columnas de ARCA que al cliente no le sirven: no van en el mail. */
+const FUERA_DEL_MAIL = /autoriz|^tipo doc/i;
+
+/** Una fila de ARCA con las notas de crédito en negativo, como en el Libro IVA de Xubio. */
+function restarNc(fila: readonly CeldaVista[]): CeldaVista[] {
+  const tipo = fila.find((c) => c.columna === 'Tipo')?.valor;
+  const total = aNumero(fila.find((c) => /^(imp\. )?total$/i.test(c.columna))?.valor ?? null) ?? 0;
+  if (signoDe(tipo) === 1 || total <= 0) return [...fila];
+  return fila.map((c) => {
+    const n = COLUMNAS_IMPORTE.test(c.columna) ? aNumero(c.valor) : null;
+    return n ? { ...c, valor: -n } : c;
+  });
+}
+
+/**
+ * El IVA del mail, con una columna por alícuota («IVA 10,5%», «IVA 21%»…), solo las que
+ * alguna fila tenga. Lo que vino sin discriminar queda en «IVA», que va si hace falta.
+ */
+function columnasIva(filas: readonly { detalle: readonly IvaAlicuota[]; total: CeldaVista['valor'] | undefined }[]): { columnas: string[]; celdas: string[][] } {
+  const numero = (a: string) => parseFloat(a.replace(',', '.'));
+  const detalles = filas.map((f) => f.detalle.filter((d) => d.monto));
+  const alicuotas = [...new Set(detalles.flat().map((d) => d.alicuota))].sort((a, b) => numero(a) - numero(b));
+  const suelto = filas.map((f, i) => (detalles[i].length ? null : f.total));
+  const conSuelto = !alicuotas.length || suelto.some((v) => aNumero(v ?? null));
+  return {
+    columnas: [...alicuotas.map((a) => `IVA ${a}`), ...(conSuelto ? ['IVA'] : [])],
+    celdas: filas.map((_, i) => [
+      ...alicuotas.map((a) => celdaMail('IVA', detalles[i].find((d) => d.alicuota === a)?.monto)),
+      ...(conSuelto ? [celdaMail('IVA', suelto[i])] : []),
+    ]),
+  };
+}
 
 /** «30707310657» → «30-70731065-7». Lo que no tiene 11 dígitos (un DNI) queda igual. */
 function cuitConGuiones(v: CeldaVista['valor'] | undefined): string {
@@ -1000,37 +1058,37 @@ function comprobanteMail(tipo: CeldaVista['valor'] | undefined, pv: CeldaVista['
 /**
  * La tabla del mail: las columnas de ARCA si vinieron; si no (controles viejos), las de la vista.
  * Con las de ARCA: Tipo, Punto de Venta y Número Desde van juntas en «Comprobante»; el
- * documento, con guiones; y la celda IVA dice el porcentaje de cada alícuota (varias, una
- * debajo de la otra).
+ * documento, con guiones; el IVA, en una columna por alícuota; y no van el código de
+ * autorización ni el tipo de documento. Las notas de crédito restan, y al pie va el total.
  */
 export function tablaMail(filas: FilaConError[]): TablaMail {
   const conMail = filas.find((f) => f.mail?.length);
   const base = (conMail?.mail ?? filas[0]?.fila ?? []).map((c) => c.columna);
   const alicuotas = base.filter((c) => COLUMNA_ALICUOTA.test(c));
   const juntar = PARTES_COMPROBANTE.every((c) => base.includes(c));
+  const celdas = filas.map((f) => restarNc((conMail ? f.mail : undefined) ?? f.fila));
+  // «Moneda» solo se muestra si hay alguna que no sea pesos.
+  const monedas = celdas.map((fila) => texto(fila.find((c) => c.columna === 'Moneda')?.valor).trim()).map((m) => (/^(|\$|-|pes|ars)$/i.test(m) ? '$' : m));
+  const conMoneda = monedas.some((m) => m !== '$');
   const columnas = base.flatMap((c) => {
-    if (alicuotas.includes(c)) return [];
+    if (alicuotas.includes(c) || FUERA_DEL_MAIL.test(c) || (c === 'Moneda' && !conMoneda)) return [];
     if (juntar && c === 'Tipo') return ['Comprobante'];
     if (juntar && (PARTES_COMPROBANTE as readonly string[]).includes(c)) return [];
     return [c];
   });
-  const datos = filas.map((f) => {
+  const iva = columnasIva(celdas.map((fila) => ({ detalle: desgloseDeFila(fila), total: fila.find((c) => c.columna === 'IVA')?.valor })));
+  const datos = celdas.map((fila, i) => {
     const valores: Record<string, CeldaVista['valor']> = {};
-    for (const c of (conMail ? f.mail : undefined) ?? f.fila) valores[c.columna] = c.valor;
-    return columnas.map((col) => {
+    for (const c of fila) valores[c.columna] = c.valor;
+    return columnas.flatMap((col) => {
       if (juntar && col === 'Comprobante') return comprobanteMail(valores['Tipo'], valores['Punto de Venta'], valores['Número Desde']);
       if (/^nro\. doc/i.test(col)) return cuitConGuiones(valores[col]);
-      if (col === 'IVA' && alicuotas.length) {
-        const partes = alicuotas
-          .map((a) => [a.match(COLUMNA_ALICUOTA)![1], aNumero(valores[a] ?? null)] as const)
-          .filter(([, n]) => n)
-          .map(([pct, n]) => `${pct}%: ${celdaMail('IVA', n)}`);
-        if (partes.length) return partes.join('\n');
-      }
+      if (col === 'IVA') return iva.celdas[i];
       return celdaMail(col, valores[col]);
     });
   });
-  return { columnas, datos };
+  const titulos = columnas.flatMap((c) => (c === 'IVA' ? iva.columnas : [c]));
+  return { columnas: titulos, datos, totales: totalesMail(titulos, datos, monedas) };
 }
 
 // Plantilla oficial del estudio: todas las celdas con borde, para que al pegar
@@ -1079,25 +1137,33 @@ export function armarMail(e: Advertencia, ctx: ContextoVentana, tabla?: TablaMai
   if (ctx.libroPropio?.(e.cliente)) pedido.splice(0, pedido.length, ...pedido.map(sinXubio));
   const saludo = saludoInicial(ctx.hoy);
   const cierre = ['Quedamos a la espera, muchas gracias.', saludoFinal(ctx.hoy)];
-  const { columnas, datos } = tabla ?? tablaMail((e.comprobantes as FilaConError[]).filter((f) => 'fila' in f && !f.motivo));
-  const estilos = columnas.map(estiloTd);
+  const cuadroMail: TablaMail = tabla ?? tablaMail((e.comprobantes as FilaConError[]).filter((f) => 'fila' in f && !f.motivo));
 
   const parrafo = (t: string) => `<p style="margin:0 0 12px">${esc(t)}</p>`;
   // border="1" además del estilo: si Gmail descarta algún estilo al pegar, los bordes quedan.
-  const cuadro =
+  const cuadro = ({ columnas, datos, totales }: TablaMail, estilos = columnas.map(estiloTd)) =>
     `<table border="1" cellspacing="0" cellpadding="5" style="${ESTILO_TABLA}"><thead><tr>` +
     columnas.map((c) => `<th style="${ESTILO_TH}">${esc(c)}</th>`).join('') +
     '</tr></thead><tbody>' +
     datos
       .map((fila, n) => `<tr${n % 2 ? ` style="${FONDO_PAR}"` : ''}>` + fila.map((v, i) => `<td style="${estilos[i]}">${esc(v).replace(/\n/g, '<br>')}</td>`).join('') + '</tr>')
       .join('') +
+    totales
+      .map((fila) => '<tr style="background-color:#e2e8f0">' + fila.map((v, i) => `<td style="${estilos[i]};font-weight:bold">${esc(v)}</td>`).join('') + '</tr>')
+      .join('') +
     '</tbody></table>';
-  const seccionHtml = pedido.map(parrafo).join('') + cuadro + '<br>';
+  const enTexto = ({ columnas, datos, totales }: TablaMail) => [
+    columnas.join(' | '),
+    ...[...datos, ...totales].map((f) => f.map((v) => v.replace(/\n/g, ' / ') || ' ').join(' | ')),
+    '',
+  ];
+  const { informativo } = cuadroMail;
+  const seccionHtml =
+    pedido.map(parrafo).join('') + cuadro(cuadroMail) + '<br>' + (informativo ? parrafo(PIE_INFORMATIVO) + cuadro(informativo) + '<br>' : '');
   const seccionTexto = [
     ...pedido.flatMap((t) => [t, '']),
-    columnas.join(' | '),
-    ...datos.map((f) => f.map((v) => v.replace(/\n/g, ' / ') || ' ').join(' | ')),
-    '',
+    ...enTexto(cuadroMail),
+    ...(informativo ? [PIE_INFORMATIVO, '', ...enTexto(informativo)] : []),
   ];
   const partes: PartesMail = { saludo, cierre, seccionHtml, seccionTexto, cliente: e.cliente, libroPropio: !!ctx.libroPropio?.(e.cliente) };
   const { html, texto } = cuerpoMail(partes.saludo, [partes], partes.cierre);
@@ -1612,36 +1678,43 @@ const COLUMNAS_IMPORTES: readonly { titulo: string; valor: (i: ImportesFila) => 
   { titulo: 'Otros tributos', valor: (i) => i.otros },
 ];
 
-/** La celda IVA del mail: el porcentaje de cada alícuota (una debajo de la otra), como la de ARCA. */
-function celdaIvaMail(f: FilaVista): string {
-  const partes = (f.ivaDetalle ?? []).filter((a) => a.monto).map((a) => `${a.alicuota}: ${celdaMail('IVA', a.monto)}`);
-  return partes.length ? partes.join('\n') : celdaMail('IVA', f.importes?.iva ?? null);
-}
-
 /**
- * El cuadro del mail de «A revisar»: solo lo que hay que consultar al cliente, con el
- * neto, el IVA y los demás importes si el Excel del control los trae. No van las filas
- * con observación: las normales (tiques, del exterior, liquidaciones bancarias) ni las
- * que ya están en «Error» (letra, tipo, importe… distinto), que se corrigen ahí.
+ * Los cuadros del mail de «A revisar»: el de lo que hay que consultar al cliente, con el
+ * neto, el IVA (una columna por alícuota) y los demás importes si el Excel del control los trae; y aparte, solo para
+ * avisar, las que tienen un motivo normal (tiques, extractos, del exterior…), con ese motivo.
+ * No van las que ya están en «Error» (letra, tipo, importe… distinto), que se corrigen ahí.
  * `conOp`: con Ventas y Compras juntas, una primera columna dice de cuál es cada una.
+ * Las notas de crédito ya vienen restando del Libro IVA; al pie, el total de cada operación.
  */
 function tablaRevisar(grupos: Grupo[], conOp = false): TablaMail {
-  const filas = grupos.map((g) => g.filas[0]).filter((f) => !f.nota);
+  const filas = grupos.map((g) => g.filas[0]);
+  const explicadas = filas.filter((f) => f.nota && !Object.values(NOTA_EN_ERROR).includes(f.nota.texto));
+  const consultar = cuadroRevisar(filas.filter((f) => !f.nota), conOp);
+  return explicadas.length ? { ...consultar, informativo: cuadroRevisar(explicadas, conOp) } : consultar;
+}
+
+/** Un cuadro del mail de «A revisar». Si las filas tienen observación, la última columna dice el motivo. */
+function cuadroRevisar(filas: readonly FilaVista[], conOp: boolean): TablaMail {
+  const conMotivo = filas.some((f) => f.nota);
   const conImportes = filas.some((f) => f.importes);
   const importes = conImportes ? COLUMNAS_IMPORTES.filter((c) => c.siempre || filas.some((f) => f.importes && c.valor(f.importes))) : [];
-  return {
-    columnas: [...(conOp ? ['Operación'] : []), 'Fecha', 'Tipo', 'Comprobante', 'CUIT', 'Razón social', ...importes.map((c) => c.titulo), 'Total'],
-    datos: filas.map((f) => [
-      ...(conOp ? [f.op ?? ''] : []),
-      texto(f.datos['Fecha']),
-      abreviarTipo(texto(f.datos['Tipo'])),
-      texto(f.datos['Comprobante']),
-      cuit(f.datos['CUIT']),
-      texto(f.datos['Razón social']),
-      ...importes.map((c) => (c.titulo === 'IVA' ? celdaIvaMail(f) : celdaMail(c.titulo, f.importes ? c.valor(f.importes) : null))),
-      importe(f.datos['Total']),
-    ]),
-  };
+  const iva = columnasIva(filas.map((f) => ({ detalle: f.ivaDetalle ?? [], total: f.importes?.iva })));
+  const columnas = [
+    ...(conOp ? ['Operación'] : []), 'Fecha', 'Tipo', 'Comprobante', 'CUIT', 'Razón social',
+    ...importes.flatMap((c) => (c.titulo === 'IVA' ? iva.columnas : [c.titulo])), 'Total', ...(conMotivo ? ['Motivo'] : []),
+  ];
+  const datos = filas.map((f, i) => [
+    ...(conOp ? [f.op ?? ''] : []),
+    texto(f.datos['Fecha']),
+    abreviarTipo(texto(f.datos['Tipo'])),
+    texto(f.datos['Comprobante']),
+    cuit(f.datos['CUIT']),
+    texto(f.datos['Razón social']),
+    ...importes.flatMap((c) => (c.titulo === 'IVA' ? iva.celdas[i] : [celdaMail(c.titulo, f.importes ? c.valor(f.importes) : null)])),
+    importe(f.datos['Total']),
+    ...(conMotivo ? [f.nota?.texto ?? ''] : []),
+  ]);
+  return { columnas, datos, totales: totalesMail(columnas, datos, filas.map((f) => (conOp ? (f.op ?? '').toUpperCase() : ''))) };
 }
 
 /** «A revisar»: partidas del Libro IVA no encontradas en ARCA, tal como están en el Excel. */

@@ -369,3 +369,19 @@ def test_convertir_aux_sin_las_filas_destildadas():
         [(nombre, _aux("Compras", filas=1))], {nombre: {"30500000000|A-00001-00000010"}},
     )
     assert nada[0]["zips"] == {} and nada[0]["avisos"]
+
+
+def test_nota_de_credito_en_negativo_vuelve_a_positivo_para_xubio():
+    """En el Excel del control la NC resta; al leerla para Xubio va en positivo, como la da ARCA."""
+    from backend.app.auditor.csv_arca import _nc_como_arca
+
+    tabla = pd.DataFrame({
+        "Tipo": ["1 - Factura A", "3 - Nota de Crédito A", "3 - Nota de Crédito A"],
+        "Punto de Venta": [1, 2, 3],
+        "IVA 21%": [210.0, -21.0, 42.0],
+        "Imp. Total": [1210.0, -121.0, 242.0],
+    })
+    salida = _nc_como_arca(tabla)
+    assert salida["Imp. Total"].tolist() == [1210.0, 121.0, 242.0]
+    assert salida["IVA 21%"].tolist() == [210.0, 21.0, 42.0]
+    assert salida["Punto de Venta"].tolist() == [1, 2, 3]
