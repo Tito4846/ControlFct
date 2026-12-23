@@ -30,6 +30,8 @@ import {
   faltantesParaCargar,
   filasDelExcel,
   destildarLiquidaciones,
+  avisarBorrador,
+  avisoMail,
   mostrarVentanaDeErrores,
   registroDeHallazgos,
 } from './ventana-errores';
@@ -707,13 +709,15 @@ export class EjecucionPantalla {
     // Backend en esta PC: aprieta Ctrl+V en Gmail por nosotros.
     const pegarEnGmail = this.enEstaPc() ? () => this.api.pegarMail() : undefined;
     const gmail = this.borradorGmail().estado();
-    return { emails, periodo: this.ej()?.periodo ?? '', cuenta, pegarEnGmail,
-      guardarBorrador: gmail?.configurado ? (m, adjunto) => this.guardarBorrador(m, adjunto) : undefined,
+    const ctx: ContextoVentana = { emails, periodo: this.ej()?.periodo ?? '', cuenta, pegarEnGmail,
+      guardarBorrador: gmail?.configurado ? (m, adjunto) => this.guardarBorrador(m, adjunto, ctx) : undefined,
       cuentaBorradores: gmail?.configurado ? gmail.cuenta : '',
+      conectarYGuardar: gmail?.disponible && !gmail.configurado ? (m, adjunto) => this.conectarYGuardar(m, adjunto) : undefined,
       configurarGmail: gmail?.disponible ? () => this.configurarGmail() : undefined, descargarExcelFaltantes: (c, op) => this.descargarExcelFaltantes(c, op),
       descargarHallazgos: (c) => this.descargarHallazgos(c),
       libroPropio: this.esPropio,
     };
+    return ctx;
   }
 
   // --- Borradores de Gmail --------------------------------------------------------------
@@ -727,15 +731,45 @@ export class EjecucionPantalla {
     this.borradorGmail().abrir();
   }
 
-  protected alCerrarGmail(): void {
-    if (!this.volverAHallazgos) return;
-    this.volverAHallazgos = false;
-    void this.verErrores();
+  /** El mail que se quiso guardar sin Gmail conectado: se guarda apenas se conecta. */
+  private mailPendiente: { mail: MailArmado; adjunto?: { cliente: string; operacion: string | null } } | null = null;
+
+  private conectarYGuardar(mail: MailArmado, adjunto?: { cliente: string; operacion: string | null }): void {
+    this.mailPendiente = { mail, adjunto };
+    this.configurarGmail();
   }
 
-  private async guardarBorrador(m: MailArmado, adjunto?: { cliente: string; operacion: string | null }): Promise<{ cuenta: string; aviso: string }> {
+  protected async alCerrarGmail(): Promise<void> {
+    if (!this.volverAHallazgos) return;
+    this.volverAHallazgos = false;
+    const pendiente = this.mailPendiente;
+    this.mailPendiente = null;
+    await this.verErrores();
+    if (!pendiente) return;
+    if (!this.borradorGmail().estado()?.configurado) {
+      avisoMail('El mail no se guardó: falta conectar Gmail. Mientras tanto podés usar «Solo copiar».', 'error');
+      return;
+    }
+    try {
+      avisarBorrador(pendiente.mail, await this.guardarBorrador(pendiente.mail, pendiente.adjunto));
+    } catch (e) {
+      avisoMail(mensajeDeError(e, 'No se pudo guardar el borrador.'), 'error');
+    }
+  }
+
+  private async guardarBorrador(m: MailArmado, adjunto?: { cliente: string; operacion: string | null }, ctx?: ContextoVentana): Promise<{ cuenta: string; aviso: string }> {
     const adjuntos = adjunto ? [await this.excelFaltantes(adjunto.cliente, adjunto.operacion)] : [];
-    return this.api.guardarBorrador({ para: m.para, asunto: asuntoDe(m), html: m.html, texto: m.texto, adjuntos });
+    try {
+      return await this.api.guardarBorrador({ para: m.para, asunto: asuntoDe(m), html: m.html, texto: m.texto, adjuntos });
+    } catch (e) {
+      // Si el permiso venció, con la ventana abierta el próximo clic tiene que pedir conectar.
+      await this.borradorGmail().cargar();
+      if (ctx && !this.borradorGmail().estado()?.configurado) {
+        ctx.guardarBorrador = undefined;
+        ctx.conectarYGuardar = (mail, adj) => this.conectarYGuardar(mail, adj);
+      }
+      throw e;
+    }
   }
 
   /** «Descargar hallazgos»: los avisos del control en un Excel, como registro. */
@@ -787,7 +821,8 @@ export class EjecucionPantalla {
   }
 
   protected async verErrores(): Promise<void> {
-    await this.asegurarHojas();
+    // Sin saber si Gmail está conectado, los mails se abrirían para redactar.
+    await Promise.all([this.asegurarHojas(), this.borradorGmail().estado() ? undefined : this.borradorGmail().cargar()]);
     const a = this.ej()?.advertencias;
     if (a?.length || this.hojas().sinLibro.size || this.hojas().sinArca.size)
       void mostrarVentanaDeErrores(a ?? [], this.ej()?.resumenes ?? [], this.perspectiva.canEdit(), this.todoPropio() ? undefined : this.alSubir, this.ej()?.id, this.hojas(), this.aplicarDesdeVentana, this.contextoVentana(), this.filtroCliente() ?? undefined);

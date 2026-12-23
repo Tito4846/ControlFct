@@ -225,7 +225,9 @@ class _ApiVentana:
             return False
         import subprocess
 
-        subprocess.Popen(["explorer", f"/select,{archivo}"])
+        # Como texto y con las comillas solo en la ruta: en una lista, Python encierra todo
+        # («"/select,C:\Mis cosas\a.xlsx"») y el Explorador abre Documentos.
+        subprocess.Popen(f'explorer /select,"{archivo}"')
         return True
 
     def avisar(self, titulo: str = "", texto: str = "") -> bool:

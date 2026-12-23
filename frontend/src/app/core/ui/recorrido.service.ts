@@ -107,7 +107,7 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
       titulo: 'Consultar al cliente',
       texto: 'En «A revisar», «✉ Consultar al cliente» deja el mail ya armado (saludo, tabla de comprobantes y período) en los Borradores de tu Gmail. No se envía solo: lo revisás y lo mandás vos.',
       puntos: [
-        'La primera vez tocá «Conectar Gmail». Sin conectar, se abre Gmail y pegás el mail vos.',
+        'La primera vez te pide conectar Gmail. Una vez guardado, el mismo botón abre tus Borradores.',
         'En «Subir a Xubio», «Pedir que las carguen» adjunta el Excel de lo que falta.',
       ],
     },

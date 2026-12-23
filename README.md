@@ -277,8 +277,9 @@ ContadorWeb están en [`docs/PUBLICAR.md`](docs/PUBLICAR.md).
   conecta una vez: «Conectar Gmail», elegir la casilla en Google y «Permitir»
   (mismo sistema y mismo cliente OAuth que «Reporte de monotributo»). El permiso
   solo alcanza para crear borradores y leer la firma, y queda cifrado en la PC.
-  «Enviar como» sirve para que salgan de un grupo. Sin conectar, se abre Gmail
-  para pegarlos.
+  «Enviar como» sirve para que salgan de un grupo. Sin conectar, el botón del mail
+  pide conectar y después lo guarda. Una vez guardado, el mismo botón abre los
+  Borradores en Gmail.
 - El cliente OAuth «App de escritorio» de Google va en
   `backend/data/gmail-credenciales.json` (no se sube a git): `build_app.ps1` lo
   mete en la app. Si falta, la ventana de Gmail pide cargar el archivo.

@@ -109,7 +109,7 @@ $argumentos = @(
     # La plantilla .xls de Xubio para Compras: se lee junto a plantilla_xls.py
     # (Path(__file__).with_name("plantillas")); sin esto, el Excel de Compras da 500.
     '--add-data', "$(Join-Path $raiz 'backend\app\extraccion\conversor\plantillas');backend\app\extraccion\conversor\plantillas",
-    # La plantilla del FO 04-01 que se deja, ya cargado, junto a cada AUX (ver auxiliar_blanco.py).
+    # La plantilla del FO 04-01 que se deja, en blanco, junto a cada AUX (ver auxiliar_blanco.py).
     '--add-data', "$(Join-Path $raiz 'backend\app\auditor\plantillas');backend\app\auditor\plantillas",
     # Rutas y servicios del backend que se importan por nombre.
     '--collect-submodules', 'backend',

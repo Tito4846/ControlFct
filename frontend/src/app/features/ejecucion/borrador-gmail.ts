@@ -165,7 +165,7 @@ export class BorradorGmail {
   protected async borrar(): Promise<void> {
     await this.hacer(async () => {
       this.estado.set(await this.api.borrarGmail());
-      this.toast.ok('Gmail desconectado', 'Los mails se vuelven a abrir en Gmail para pegarlos.');
+      this.toast.ok('Gmail desconectado', 'Para guardar mails en Borradores hay que volver a conectarlo.');
     }, 'No se pudo desconectar la casilla.');
   }
 
@@ -197,7 +197,7 @@ export class BorradorGmail {
     }
   }
 
-  private async cargar(): Promise<void> {
+  async cargar(): Promise<void> {
     try {
       this.estado.set(await this.api.estadoGmail());
     } catch {

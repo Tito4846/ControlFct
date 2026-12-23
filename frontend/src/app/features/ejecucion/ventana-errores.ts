@@ -844,6 +844,8 @@ export interface ContextoVentana {
   guardarBorrador?: (m: MailArmado, adjunto?: { cliente: string; operacion: string | null }) => Promise<{ cuenta: string; aviso: string }>;
   /** La cuenta donde quedan los borradores (vacía si no está conectada). */
   cuentaBorradores?: string;
+  /** Con el backend en esta PC y Gmail sin conectar: abre la ventana para conectarlo y después guarda ese mail en «Borradores». */
+  conectarYGuardar?: (m: MailArmado, adjunto?: { cliente: string; operacion: string | null }) => void;
   /** Abre la ventana para conectar Gmail (solo con el backend en esta PC). */
   configurarGmail?: () => void;
   /** El momento con el que se arman los saludos: la hora para el de arriba, el día para el final (por defecto, ahora). */
@@ -1266,25 +1268,38 @@ export function asuntoDe(m: Pick<MailArmado, 'url'>): string {
   return new URL(m.url).searchParams.get('su') ?? '';
 }
 
+/** Los «Borradores» de esa casilla en Gmail. */
+function urlBorradores(cuenta: string): string {
+  return `https://mail.google.com/mail/?authuser=${encodeURIComponent(cuenta)}#drafts`;
+}
+
+/** Avisa que el mail quedó en «Borradores», con el enlace para ir. */
+export function avisarBorrador(m: Pick<MailArmado, 'para'>, { cuenta, aviso }: { cuenta: string; aviso: string }): void {
+  const listo = m.para ? `Borrador guardado para ${m.para}.` : 'Borrador guardado sin destinatario: completalo en Gmail (o cargá el email en Clientes).';
+  avisoMail(aviso ? `${listo} ${aviso}` : listo, aviso ? 'error' : 'ok', { texto: 'Abrir Borradores', url: urlBorradores(cuenta) });
+}
+
 /**
- * Con Gmail conectado: deja el mail en «Borradores» sin salir de la app. El botón dice
- * cómo va y queda marcado; si se toca de nuevo se guarda otro borrador.
+ * Con Gmail conectado: deja el mail en «Borradores» sin salir de la app. Una vez
+ * guardado, el mismo botón pasa a abrir los Borradores de Gmail.
  */
 export async function guardarEnBorradores(m: MailArmado, boton: HTMLElement, guardar: () => Promise<{ cuenta: string; aviso: string }>): Promise<void> {
   if (boton.getAttribute('aria-busy') === 'true') return;
-  const texto = (boton.dataset['texto'] ??= boton.textContent ?? '');
+  const guardado = boton.dataset['borradorEn'];
+  if (guardado) {
+    window.open(urlBorradores(guardado), '_blank', 'noopener,noreferrer');
+    return;
+  }
+  const texto = boton.textContent ?? '';
   boton.setAttribute('aria-busy', 'true');
   boton.textContent = 'Guardando borrador…';
   try {
-    const { cuenta, aviso } = await guardar();
-    boton.textContent = `✓ En Borradores · ${texto.replace(/^✉ /, '')}`;
-    boton.title = 'Ya está en Borradores. Si lo tocás de nuevo se guarda otro.';
+    const hecho = await guardar();
+    boton.dataset['borradorEn'] = hecho.cuenta;
+    boton.textContent = `✓ Abrir en Borradores · ${texto.replace(/^✉ /, '')}`;
+    boton.title = `Ya está guardado: abre los Borradores de ${hecho.cuenta} en Gmail.`;
     boton.classList.add('ve-boton-guardado');
-    const listo = m.para ? `Borrador guardado para ${m.para}.` : 'Borrador guardado sin destinatario: completalo en Gmail (o cargá el email en Clientes).';
-    avisoMail(aviso ? `${listo} ${aviso}` : listo, aviso ? 'error' : 'ok', {
-      texto: 'Abrir Borradores',
-      url: `https://mail.google.com/mail/?authuser=${encodeURIComponent(cuenta)}#drafts`,
-    });
+    avisarBorrador(m, hecho);
   } catch (e) {
     boton.textContent = texto;
     avisoMail(`${mensajeDeError(e, 'No se pudo guardar el borrador.')} Mientras tanto podés usar «Solo copiar».`, 'error');
@@ -1316,7 +1331,7 @@ function botonMail(e: Advertencia, canEdit: boolean, tabla?: TablaMail, conOpera
   const texto = `✉ ${nombre}${conOperacion && e.operacion ? ` · ${esc(e.operacion)}` : ''}`;
   if (!canEdit) return `<button type="button" class="ve-boton ve-boton-gmail" disabled title="${BLOQUEADO}">${texto}</button>`;
   const email = contexto.emails[e.cliente];
-  const aBorradores = !!contexto.guardarBorrador;
+  const aBorradores = !!(contexto.guardarBorrador ?? contexto.conectarYGuardar);
   const destino = aBorradores
     ? email
       ? `Guarda en Borradores de Gmail un mail para ${email}`
@@ -1331,7 +1346,9 @@ function botonMail(e: Advertencia, canEdit: boolean, tabla?: TablaMail, conOpera
       : aviso === 'a_cargar'
         ? `Le pide al cliente que las cargue él en Xubio${aBorradores ? ', con el Excel de las partidas adjunto' : ' y descarga el Excel de las partidas para adjuntarlo'}`
         : '';
-  const ayuda = `${queDice ? `${queDice}. ` : ''}${destino}. ${aBorradores ? 'No se envía: lo revisás y lo mandás vos.' : 'El mail con la tabla queda copiado: pegalo en Gmail con Ctrl + V.'}`;
+  const ayudaBase = `${queDice ? `${queDice}. ` : ''}${destino}. ${aBorradores ? 'No se envía: lo revisás y lo mandás vos.' : 'El mail con la tabla queda copiado: pegalo en Gmail con Ctrl + V.'}`;
+  // Con otros clientes en la ventana, el de MATERIALES igual habla de su Libro IVA.
+  const ayuda = contexto.libroPropio?.(e.cliente) ? sinXubio(ayudaBase) : ayudaBase;
   const id = String(mailsArmados.size + 1);
   mailsArmados.set(id, m);
   // Al pedir que las carguen, va con el Excel de las partidas (se descarga para adjuntarlo).
@@ -1352,7 +1369,7 @@ function lineaMails(ctx: ContextoVentana): string {
     ? '<span></span>'
     : ctx.cuentaBorradores
       ? `<span>✉ Los mails quedan en <strong>Borradores de ${esc(ctx.cuentaBorradores)}</strong>, sin enviarse. <button type="button" class="ve-enlace" data-gmail>Cambiar</button></span>`
-      : '<span>✉ Los mails se abren en Gmail para pegarlos. <button type="button" class="ve-enlace" data-gmail>Conectar Gmail</button> para que queden en Borradores, con el Excel adjunto.</span>';
+      : '<span>✉ Los mails se guardan en Borradores de Gmail. La primera vez hay que <button type="button" class="ve-enlace" data-gmail>conectar Gmail</button>.</span>';
   return (
     `<div class="ve-mails" data-mails hidden>${donde}` +
     '<button type="button" class="ve-boton ve-boton-gmail" data-mail-todos-btn title="Junta todos los avisos del cliente en un solo mail (salvo «Partidas de ARCA no encontradas», que van con sus botones)">✉ Todo en un solo mail</button>' +
@@ -2290,6 +2307,11 @@ export function mostrarVentanaDeErrores(
           void guardarEnBorradores(m, boton, () => aBorradores(m, adjunto));
           return;
         }
+        if (contexto.conectarYGuardar && !boton.dataset['mailCopiar']) {
+          Swal.close();
+          contexto.conectarYGuardar(m, adjunto);
+          return;
+        }
         const descargar = adjunto && contexto.descargarExcelFaltantes;
         const avisoAdjunto = descargar ? ' El Excel de las partidas se descargó: adjuntalo al mail.' : '';
         if (boton.dataset['mailCopiar']) void copiarSinAbrir(m, avisoAdjunto);
@@ -2315,7 +2337,10 @@ export function mostrarVentanaDeErrores(
           const m = unirMails(mails, contexto);
           const aBorradores = contexto.guardarBorrador;
           if (m && aBorradores) void guardarEnBorradores(m, boton, () => aBorradores(m));
-          else if (m) void abrirMail(m, contexto.pegarEnGmail, ` Van ${mails.length} avisos en un solo mail.`);
+          else if (m && contexto.conectarYGuardar) {
+            Swal.close();
+            contexto.conectarYGuardar(m);
+          } else if (m) void abrirMail(m, contexto.pegarEnGmail, ` Van ${mails.length} avisos en un solo mail.`);
         });
       }
       // Copia rápida: clic en el comprobante o la CUIT.

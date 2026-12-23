@@ -1518,7 +1518,6 @@ def procesar_cruce(
     avisar_letras_distintas: Callable[[list[dict]], None] | None = None,
     avisar_errores: Callable[[list[dict]], None] | None = None,
     avisar_resumen: Callable[[dict], None] | None = None,
-    avisar_datos: Callable[[dict], None] | None = None,
     libro_xubio_vacio: bool = False,
 ) -> str:
     """Genera el control de facturas y devuelve la ruta del Excel.
@@ -1527,9 +1526,6 @@ def procesar_cruce(
 
     `libro_xubio_vacio`: Xubio contestó bien y sin comprobantes (no
     baja archivo): sin el Libro IVA se cruza contra uno vacío en vez de dar error.
-
-    `avisar_datos`: recibe las filas de ARCA y del Libro IVA que se cruzaron, ya
-    limpias (con ellas se llena el auxiliar FO 04-01).
     """
     log(f"      [INFO] Iniciando cruce FO 04-01 para {empresa} ({operacion})")
     
@@ -1801,8 +1797,6 @@ def procesar_cruce(
     # Lo de la 2ª pasada (mismo comprobante con otra letra, tipo o CUIT) sigue en
     # «Faltantes» como lo dio el cruce: el AUX sale con sus errores. Solo deja de
     # estar si se corrige a mano o con «Aplicar cambios» (que vuelve a cruzar).
-    if avisar_datos is not None:
-        avisar_datos({"arca": df_arca_temp.copy(), "xubio": df_xubio.copy(), "ruta_arca": ruta_arca})
     if avisar_resumen is not None:
         # Cuántos comprobantes de ARCA tienen su par en Xubio (los demás son los
         # de la sección «Partidas de ARCA no encontradas…»).
