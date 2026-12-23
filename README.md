@@ -281,8 +281,9 @@ ContadorWeb están en [`docs/PUBLICAR.md`](docs/PUBLICAR.md).
   pide conectar y después lo guarda. Una vez guardado, el mismo botón abre los
   Borradores en Gmail.
 - El cliente OAuth «App de escritorio» de Google va en
-  `backend/data/gmail-credenciales.json` (no se sube a git): `build_app.ps1` lo
-  mete en la app. Si falta, la ventana de Gmail pide cargar el archivo.
+  `backend/data/gmail-credenciales.json` (no se sube a git): `build_app.ps1`
+  solo lo mete en la app con `-ConCredencialesGmail` (los releases son públicos).
+  Si falta, la ventana de Gmail pide cargar el archivo, una vez por PC.
 - **IVA distinto**: un comprobante con el mismo total pero otro IVA que en ARCA
   sale como hallazgo y con fondo azul, en la pantalla y en los Excel.
 - Cada control terminado queda en el **historial** de «Ejecuciones»

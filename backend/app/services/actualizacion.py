@@ -26,7 +26,7 @@ from pathlib import Path
 from ..core import config
 from ..version import VERSION
 
-REPO = os.getenv("MODULONUEVO_REPO_ACTUALIZACION", "OscarFlores18/ModuloNuevo")
+REPO = os.getenv("MODULONUEVO_REPO_ACTUALIZACION", "OscarFlores18/ControlFCT")
 ASSET = "ControlFCT-Setup.exe"
 CACHE_S = 30 * 60
 TIEMPO_S = 8

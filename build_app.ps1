@@ -20,13 +20,18 @@
   Documentos\ControlFCT\data, solo si allá todavía no hay nada. Sin esto, la app
   empaquetada arranca sin clientes.
 
+.PARAMETER ConCredencialesGmail
+  Mete adentro backend\data\gmail-credenciales.json (tiene el client_secret de Google).
+  No usarlo para el instalador que se publica en Releases: es público.
+
 .EXAMPLE
   .\build_app.ps1
   .\build_app.ps1 -CopiarDatos
 #>
 param(
     [switch]$CopiarDatos,
-    [switch]$Instalar
+    [switch]$Instalar,
+    [switch]$ConCredencialesGmail
 )
 
 $ErrorActionPreference = 'Stop'
@@ -150,13 +155,13 @@ if ($origenTess) {
     Write-Host 'Sin Tesseract (vendor\tesseract ni instalado): de fotos y PDF escaneados solo se va a leer el QR de ARCA.' -ForegroundColor Yellow
 }
 
-# Borradores de Gmail: el cliente OAuth «App de escritorio» de Google va adentro de la
-# app, así cada uno solo toca «Conectar Gmail». Sale de backend\data (no se sube a git).
+# Borradores de Gmail: el cliente OAuth de Google solo va adentro si se pide (tiene un
+# secreto y los releases son públicos). Sin él, en cada PC se carga el archivo una vez.
 $gmail = Join-Path $raiz 'backend\data\gmail-credenciales.json'
-if (Test-Path $gmail) {
+if ($ConCredencialesGmail -and (Test-Path $gmail)) {
     $argumentos += @('--add-data', "$gmail;.")
 } else {
-    Write-Host 'Sin backend\data\gmail-credenciales.json: en cada PC va a haber que cargar el archivo de Google para usar los borradores de Gmail.' -ForegroundColor Yellow
+    Write-Host 'Sin las credenciales de Google adentro: en cada PC va a haber que cargar el archivo de Google para usar los borradores de Gmail.' -ForegroundColor Yellow
 }
 
 # Ícono del .exe, del acceso directo y de la ventana (assets\icono.ico).
